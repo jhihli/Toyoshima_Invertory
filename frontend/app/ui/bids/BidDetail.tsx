@@ -29,6 +29,7 @@ export default function BidDetail({ id }: { id: number }) {
   const [open, setOpen] = useState<string | null>(null);
   const [shipOpen, setShipOpen] = useState(false);
   const [showImage, setShowImage] = useState(false);
+  const [ask, setAsk] = useState<Ask | null>(null);
   const saveSeq = useRef(0);
 
   const load = useCallback(async () => {
@@ -88,8 +89,46 @@ export default function BidDetail({ id }: { id: number }) {
 
   const confirm = () => {
     if (!check) return;
-    if (!window.confirm(`Take ${fmt(check.sum)} chips (${draft.lines.length} lines) out of stock now?`)) return;
-    run(() => bidApi.confirm(bid.id, draft), 'Reserved — chips taken out of stock');
+    const ids = draft.lines.flatMap(l => l.allocations.map(a => a.checklist_id));
+    const palletOf = new Map(Object.values(bid.containers || {}).flat().map(c => [c.checklist_id, c.pallet_id]));
+    const pallets = new Set(ids.map(i => palletOf.get(i))).size;
+    const so = new Set(Object.values(bid.containers || {}).flat().filter(c => ids.includes(c.checklist_id)).map(c => c.so_number));
+    const yellow = draft.lines.filter(l => check.lines[l.uid]?.yellow);
+    setAsk({
+      title: '确认扣库存 / Confirm',
+      confirmLabel: '确认扣库存',
+      tone: 'primary',
+      body: (
+        <>
+          <div style={{ fontSize: 13, color: 'var(--ink-2)', marginBottom: 14 }}>
+            以下芯片将立即从库存扣除。The chips below leave stock now.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--bg)' }}>
+            {[['料号 Lines', draft.lines.length], ['芯片 Chips', check.sum], ['盘 Containers', ids.length], ['托盘 Pallets', pallets]].map(([k, v], i) => (
+              <div key={k as string} style={{ padding: '10px 12px', borderLeft: i ? '1px solid var(--hair)' : 0 }}>
+                <div style={{ fontSize: 10.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>{k}</div>
+                <div className="num" style={{ fontSize: 18, marginTop: 3, color: i === 1 ? 'var(--warn)' : 'var(--ink)' }}>{fmt(v as number)}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 10 }}>
+            From {Array.from(so).join(', ') || '—'} · oldest order first
+          </div>
+          {yellow.length > 0 && (
+            <div style={{ marginTop: 12, padding: '9px 12px', fontSize: 12, lineHeight: 1.6, borderRadius: 3, border: '1px solid #e4d9b6', background: '#fdf8ea', color: 'var(--warn-ink)' }}>
+              {yellow.length} 行料号不是完全一样，确认前请再核对：
+              {yellow.map(l => (
+                <div key={l.uid} className="mono" style={{ paddingLeft: 10 }}>Paul {l.mpn_text} → 我们 {l.part}</div>
+              ))}
+            </div>
+          )}
+          <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 12, lineHeight: 1.6 }}>
+            出货前随时可以“取消扣库存”，数量会全部退回。Until it is shipped you can release it and the chips return to stock.
+          </div>
+        </>
+      ),
+      onYes: () => run(() => bidApi.confirm(bid.id, draft), 'Reserved — chips taken out of stock'),
+    });
   };
 
   const actions = (
@@ -115,10 +154,14 @@ export default function BidDetail({ id }: { id: number }) {
       {bid.status === 'reserved' && (
         <>
           <Button variant="primary" icon={<TruckIcon />} onClick={() => setShipOpen(true)}>出货 / Shipped</Button>
-          <Button variant="danger" onClick={() => {
-            if (window.confirm('Put these chips back into stock? The bid goes back to review.'))
-              run(() => bidApi.unreserve(bid.id), 'Released — chips are back in stock');
-          }}>取消扣库存 / Release</Button>
+          <Button variant="danger" onClick={() => setAsk({
+            title: '取消扣库存 / Release', confirmLabel: '取消扣库存', tone: 'danger',
+            body: <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.7 }}>
+              这个 bid 扣掉的 <b className="num">{fmt(bid.total_qty)}</b> 颗芯片会全部退回库存，bid 回到待审核状态，汇总表快照也会删除。
+              <div style={{ color: 'var(--ink-3)', fontSize: 12, marginTop: 6 }}>All chips of this bid go back to stock; the bid returns to review.</div>
+            </div>,
+            onYes: () => run(() => bidApi.unreserve(bid.id), 'Released — chips are back in stock'),
+          })}>取消扣库存 / Release</Button>
         </>
       )}
       {bid.status === 'failed' && (
@@ -129,15 +172,26 @@ export default function BidDetail({ id }: { id: number }) {
       )}
       {bid.image_url && (bid.status === 'failed' || bid.status === 'ready' || bid.is_stale) && (
         <Button variant="ghost" icon={<RefreshIcon />} onClick={() => {
-          if (bid.status !== 'ready' || window.confirm('Read the screenshot again? Your edits to the lines are replaced.'))
-            run(() => bidApi.retry(bid.id), 'Reading again');
+          if (bid.status !== 'ready') { run(() => bidApi.retry(bid.id), 'Reading again'); return; }
+          setAsk({
+            title: '重新读取截图 / Read again', confirmLabel: '重新读取', tone: 'primary',
+            body: <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.7 }}>
+              重新识别截图，你对各行做的修改（料号、数量、取货的盘）都会被替换。
+              <div style={{ color: 'var(--ink-3)', fontSize: 12, marginTop: 6 }}>Your edits to the lines are replaced by the new reading.</div>
+            </div>,
+            onYes: () => run(() => bidApi.retry(bid.id), 'Reading again'),
+          });
         }}>Read again</Button>
       )}
       {['processing', 'ready', 'failed'].includes(bid.status) && (
-        <Button variant="danger" onClick={() => {
-          if (window.confirm('Discard this bid? Nothing was taken from stock.'))
-            run(() => bidApi.discard(bid.id), 'Bid discarded').then(() => router.push('/bids'));
-        }}>Discard</Button>
+        <Button variant="danger" onClick={() => setAsk({
+          title: '放弃这个 bid / Discard', confirmLabel: '放弃', tone: 'danger',
+          body: <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.7 }}>
+            这个 bid 会从列表移除。它还没有扣库存，所以库存不受影响。
+            <div style={{ color: 'var(--ink-3)', fontSize: 12, marginTop: 6 }}>Nothing was taken from stock.</div>
+          </div>,
+          onYes: () => run(() => bidApi.discard(bid.id), 'Bid discarded').then(() => router.push('/bids')),
+        })}>Discard</Button>
       )}
     </div>
   );
@@ -197,6 +251,8 @@ export default function BidDetail({ id }: { id: number }) {
         </Modal>
       )}
 
+      <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
+
       <ShipModal open={shipOpen} bid={bid} onClose={() => setShipOpen(false)}
         onShip={d => run(() => bidApi.ship(bid.id, d), 'Marked as shipped').then(() => setShipOpen(false))} />
     </div>
@@ -204,6 +260,34 @@ export default function BidDetail({ id }: { id: number }) {
 }
 
 // ─────────────────────────────────────────────────────────── pieces
+
+interface Ask {
+  title: string; body: React.ReactNode; confirmLabel: string; tone: 'primary' | 'danger';
+  onYes: () => Promise<unknown> | void;
+}
+
+/** The app's own confirmation dialog (instead of the browser's window.confirm). */
+function ConfirmDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!ask) setBusy(false); }, [ask]);
+  if (!ask) return null;
+  const yes = async () => {
+    setBusy(true);
+    try { await ask.onYes(); } finally { setBusy(false); onClose(); }
+  };
+  return (
+    <Modal open onClose={() => !busy && onClose()} title={ask.title} width={520}
+      footer={<>
+        <Button variant="ghost" disabled={busy} onClick={onClose}>取消 Cancel</Button>
+        <Button variant={ask.tone === 'danger' ? 'danger' : 'primary'} disabled={busy} onClick={yes}
+          style={ask.tone === 'danger' ? { borderColor: 'var(--err)' } : undefined}>
+          {busy ? '处理中…' : ask.confirmLabel}
+        </Button>
+      </>}>
+      {ask.body}
+    </Modal>
+  );
+}
 
 const LOG_COLOR = { info: 'var(--ink-2)', ok: 'var(--accent-2)', warn: 'var(--warn-ink)', error: 'var(--err)' } as const;
 const LOG_MARK = { info: '·', ok: '✓', warn: '!', error: '✕' } as const;
