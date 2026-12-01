@@ -109,10 +109,10 @@ export default function BidsTab() {
                   onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-2)')}
                   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
                   <td style={{ ...tdS, fontSize: 13 }}>
-                    {b.name || `Bid #${b.id}`}
-                    {b.status === 'processing' && (
-                      <div style={{ marginTop: 4 }}><ReadingStatus b={b} /></div>
-                    )}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 14px' }}>
+                      <span>{b.name || `Bid #${b.id}`}</span>
+                      {b.status === 'processing' && <ReadingStatus b={b} />}
+                    </div>
                     {b.status === 'failed' && b.error && (
                       <div style={{ fontSize: 11.5, color: 'var(--err)', marginTop: 2, maxWidth: 420 }}>{b.error}</div>
                     )}
