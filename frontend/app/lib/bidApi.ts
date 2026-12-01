@@ -28,6 +28,8 @@ export interface BidDraftLine {
   part_key: string | null;
   part: string;
   match: BidMatch;
+  /** Why the line matched this way (shown on hovering the match badge). */
+  match_note?: string;
   suggestions: { key: string; part: string }[];
   alloc_mode: 'auto' | 'manual';
   allocations: BidAlloc[];
@@ -55,6 +57,15 @@ export interface PickRow {
   barcode: string; container_qty: number; take: number; left: number;
 }
 
+export interface SnapshotRow {
+  key: string; part: string; manufacturer: string; item_group: string; description: string;
+  before: number; removed: number; after: number;
+  sos: { so_number: string; before: number; removed: number; after: number }[];
+}
+
+/** Stock of every part just before / after this bid, frozen when it was confirmed. */
+export interface BidSnapshot { at: string; before: number; removed: number; after: number; parts: SnapshotRow[] }
+
 export interface Bid {
   id: number; name: string; bid_date: string | null;
   buyer: string; po_number: string; note: string;
@@ -64,6 +75,8 @@ export interface Bid {
   processing_started_at: string | null;
   reserved_at: string | null; shipped_date: string | null;
   line_count: number; total_qty: number;
+  /** Processing log, oldest first. */
+  log: { at: string; level: 'info' | 'ok' | 'warn' | 'error'; msg: string }[];
   queue?: ScanQueue | null;
   // detail only
   draft?: BidDraft | null;
@@ -71,6 +84,7 @@ export interface Bid {
   containers?: Record<string, Container[]>;
   parts?: { key: string; part: string; available: number }[];
   pick_list?: PickRow[];
+  snapshot?: BidSnapshot | null;
   transcription?: unknown;
 }
 

@@ -350,12 +350,19 @@ office image-analyzer (profile `bid-table`, task `bid-scan-<id>-a<n>`, same call
 scans; crops/prompt in both `product/bid_reader.py` and the agent's `profiles.py`), reviewed, and
 **confirmed — stock is taken at once, no PO needed**. Release gives it back; Shipped is final.
 
-- Stock is never stored: `product/bids.py` — a container is a Checklist line with a chip, not NG,
-  qty > 0; available = qty − Σ BidAllocation. Parts group on `fuzzy_key(chip_mpn)` across boards.
+- Stock is never stored: `product/bids.py` — a container is a Checklist line of an **MSFT** order
+  (`STOCK_VENDOR`) with a chip, not NG, qty > 0; available = qty − Σ BidAllocation. Parts group on `fuzzy_key(chip_mpn)` across boards.
   FIFO = SO inbound date, SO, pallet seq, line. `bids.normalize()` derives a draft (matching,
   allocation), `bids.confirm()` is the single writer (row locks, 409 when stock moved).
 - A checklist line with allocations can't drop below them, go NG, change part or be deleted
   (`Checklist.save()` → `SoldStockError`; BidAllocation PROTECT also blocks pallet/SO delete).
+- Review: hovering a match badge shows why (`bids.explain`: suffix, look-alike, misread). Each bid
+  keeps a processing log (`Bid.log`, `bid_scan.add_log`): upload, office accepted / waiting, result,
+  network or server errors, confirm / release / ship. The buyer's Line Number is read (strip merge)
+  but not shown or checked.
+- Confirm freezes a stock snapshot of **every** part (and per SO): before / removed / after
+  (`Bid.snapshot`, `bids.snapshot()`, cleared on release). The bid page's 汇总表 / Summary Excel is
+  built from it, so a bid's summary never changes when later bids take more.
 - The per-SO MSFT export is unchanged; what is still for sale is exported from the inventory tab
   (Bid_Template_Chip format, Quantity = available).
 

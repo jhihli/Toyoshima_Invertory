@@ -813,6 +813,11 @@ class Bid(models.Model):
     transcription = models.JSONField(null=True, blank=True, help_text="The model's raw reading.")
     draft = models.JSONField(null=True, blank=True, help_text='Lines + allocations under review.')
     error = models.TextField(blank=True)
+    log = models.JSONField(default=list, blank=True,
+                           help_text='Processing log [{at, level, msg}] shown on the bid page (bid_scan.add_log).')
+    snapshot = models.JSONField(null=True, blank=True,
+                                help_text='Stock of every part before / removed / after, frozen at confirm '
+                                          '(bids.snapshot); the bid summary Excel is built from it.')
     model = models.CharField(max_length=64, blank=True)
     attempts = models.IntegerField(default=0)
     processing_started_at = models.DateTimeField(null=True, blank=True)

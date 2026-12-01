@@ -29,6 +29,7 @@ from django.utils import timezone
 from .models import Bid, BidAllocation, BidLine, BidPartAlias, Checklist
 from .scan_match import fuzzy_key, same_part
 
+STOCK_VENDOR = 'MSFT'     # only MSFT harvested chips are sold in bids
 NEAR_MIN = 0.85          # similarity for a pre-selected (yellow) near match
 SUGGEST_MIN = 0.5
 
@@ -43,7 +44,8 @@ class BidError(Exception):
 
 def _stock_qs():
     return (Checklist.objects
-            .filter(chip__isnull=False, is_ng=False, qty__gt=0)
+            .filter(chip__isnull=False, is_ng=False, qty__gt=0,
+                    pallet__so__vendor__name__iexact=STOCK_VENDOR)
             .select_related('chip__brand', 'pallet__so')
             .annotate(sold=Coalesce(Sum('bid_allocations__qty'), 0),
                       shipped=Coalesce(Sum('bid_allocations__qty',
@@ -132,6 +134,47 @@ def resolve(text, parts, aliases=None):
     return None, 'none', suggestions
 
 
+def _diff(a, b):
+    """Human description of how b differs from a, character by character (Chinese UI text)."""
+    out = []
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b).get_opcodes():
+        if op == 'replace':
+            out.append(f'“{a[i1:i2]}” ↔ “{b[j1:j2]}”')
+        elif op == 'delete':
+            out.append(f'Paul 多了 “{a[i1:i2]}”')
+        elif op == 'insert':
+            out.append(f'Paul 少了 “{b[j1:j2]}”')
+    return '，'.join(out)
+
+
+def explain(buyer, ours, match):
+    """Why a line matched the way it did — shown when the owner hovers the match badge."""
+    if not ours:
+        return '库存里没有相近的料号，请在下拉选单里选，或删除这一行。'
+    if match == 'owner':
+        return f'你手动选了 {ours}。确认后系统会记住：以后 “{buyer}” 自动对到 {ours}。'
+    if match == 'alias':
+        return f'之前确认过：“{buyer}” 就是我们的 {ours}。'
+    b, o = (buyer or '').upper().strip(), ours.upper().strip()
+    if b == o:
+        return ''
+    if match == 'exact':
+        return (f'写法略有不同（{_diff(b, o)}），但只差 S/5、I/1、O/0 这类易混字符，'
+                f'视为同一颗：{ours}。')
+    if match == 'prefix':
+        if b.startswith(o):
+            return (f'Paul 写的 {buyer} 比我们的 {ours} 多了后缀 “{buyer[len(ours):]}”，前面完全一样。'
+                    '后缀通常是等级/封装代码，同一颗芯片就直接确认；不是的话请改选。')
+        if o.startswith(b):
+            return (f'我们的 {ours} 比 Paul 写的 {buyer} 多了后缀 “{ours[len(buyer):]}”，前面完全一样。'
+                    '同一颗芯片就直接确认；不是的话请改选。')
+        return f'前缀相同：Paul 写 {buyer}，我们是 {ours}。请确认是同一颗。'
+    if match == 'near':
+        return (f'不完全一样：Paul 写 {buyer}，我们是 {ours}（{_diff(b, o)}）。'
+                '多半是截图读错了一两个字，请对照截图确认；不是同一颗就改选。')
+    return ''
+
+
 # ─────────────────────────────────────────────────────────── draft
 
 def _int(v):
@@ -196,6 +239,7 @@ def normalize(draft, parts=None):
                     best = r
             l['part_key'], l['match'], l['suggestions'] = best
         l['part'] = parts[l['part_key']]['part'] if l['part_key'] else ''
+        l['match_note'] = explain(l['mpn_text'], l['part'], l['match'])
         lines.append(l)
 
     # Manual allocations first (clipped), then FIFO for the auto lines from what is left.
@@ -241,14 +285,6 @@ def check(draft, parts=None):
     if draft.get('total') is not None and total_qty != draft['total']:
         errors.append(f'Lines add up to {total_qty:,}, but the TOTAL is {draft["total"]:,}. '
                       'Fix the line that was misread (or the total).')
-    nums = [l['line_number'] for l in lines if l['line_number'] is not None]
-    dups = sorted({n for n in nums if nums.count(n) > 1})
-    if dups:
-        errors.append('Line number used twice: ' + ', '.join(map(str, dups)))
-    if nums:
-        missing = sorted(set(range(min(nums), max(nums) + 1)) - set(nums))
-        if missing and len(missing) <= 20:
-            warnings.append('Line numbers skip ' + ', '.join(map(str, missing)) + ' — was a row missed?')
     keys = Counter(l['part_key'] for l in lines if l['part_key'])
     for l in lines:
         e = []
@@ -269,7 +305,7 @@ def check(draft, parts=None):
             e.append('Another line is the same part — merge them.')
         per[l['uid']] = {'errors': e, 'in_stock': in_stock, 'allocated': allocated,
                          'yellow': l['match'] in ('prefix', 'near') or bool(l['conflict'])}
-        errors += [f'Line {l["line_number"] or l["mpn_text"] or "?"}: {m}' for m in e]
+        errors += [f'{l["mpn_text"] or "(empty line)"}: {m}' for m in e]
     return {'errors': errors, 'warnings': warnings, 'lines': per, 'sum': total_qty}
 
 
@@ -321,8 +357,36 @@ def confirm(bid, draft):
                     text_key=k, defaults={'text': l['mpn_text'], 'part_key': l['part_key'], 'part': l['part']})
     bid.draft = norm
     bid.status, bid.reserved_at, bid.error = 'reserved', timezone.now(), ''
-    bid.save(update_fields=['draft', 'status', 'reserved_at', 'error', 'updated_at'])
+    bid.snapshot = snapshot(parts, norm, bid.reserved_at)
+    bid.save(update_fields=['draft', 'status', 'reserved_at', 'error', 'snapshot', 'updated_at'])
     return {'lines': len(norm['lines']), 'containers': written, 'qty': issues['sum']}
+
+
+def snapshot(parts, draft, at):
+    """Stock of EVERY part (and per SO) just before and just after this bid, frozen at confirm
+    time so the bid's summary never changes when later bids take more. `parts` is the stock
+    read before the allocations were written."""
+    taken = Counter()
+    for l in draft['lines']:
+        for a in l['allocations']:
+            taken[a['checklist_id']] += a['qty']
+    rows = []
+    for p in parts.values():
+        by_so = OrderedDict()
+        for c in p['containers']:
+            s = by_so.setdefault(c['so_number'], {'so_number': c['so_number'], 'before': 0, 'removed': 0})
+            s['before'] += c['available']
+            s['removed'] += taken.get(c['checklist_id'], 0)
+        sos = [{**s, 'after': s['before'] - s['removed']} for s in by_so.values() if s['before'] or s['removed']]
+        before = sum(s['before'] for s in sos)
+        removed = sum(s['removed'] for s in sos)
+        rows.append({'key': p['key'], 'part': p['part'], 'manufacturer': p['manufacturer'],
+                     'item_group': p['item_group'], 'description': p['description'],
+                     'before': before, 'removed': removed, 'after': before - removed, 'sos': sos})
+    rows.sort(key=lambda r: r['part'].upper())
+    return {'at': at.isoformat(), 'parts': rows,
+            'before': sum(r['before'] for r in rows), 'removed': sum(r['removed'] for r in rows),
+            'after': sum(r['after'] for r in rows)}
 
 
 @transaction.atomic
@@ -331,8 +395,8 @@ def unreserve(bid):
     if bid.status != 'reserved':
         raise BidError('Only a reserved (not yet shipped) bid can be released.')
     bid.lines.all().delete()                   # cascades to the allocations
-    bid.status, bid.reserved_at = 'ready', None
-    bid.save(update_fields=['status', 'reserved_at', 'updated_at'])
+    bid.status, bid.reserved_at, bid.snapshot = 'ready', None, None
+    bid.save(update_fields=['status', 'reserved_at', 'snapshot', 'updated_at'])
 
 
 def ship(bid, shipped_date, buyer=None, po_number=None):

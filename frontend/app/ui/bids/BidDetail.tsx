@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Badge, Button, Empty, Field, Input, Modal, useToast, thS, tdS } from '@/app/ui/components';
 import { apiErrorMessage } from '@/app/lib/api';
 import { bidApi, type Bid, type BidDraft, type BidDraftLine } from '@/app/lib/bidApi';
-import { exportPickList } from '@/app/lib/bidExcel';
+import { exportBidSummary, exportPickList } from '@/app/lib/bidExcel';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
 import { ReadingLine, useTick } from '@/app/ui/pallet/ScanProgress';
 import {
@@ -78,9 +78,8 @@ export default function BidDetail({ id }: { id: number }) {
   const setLine = (uid: string, patch: Partial<BidDraftLine>) =>
     saveDraft({ ...draft, lines: draft.lines.map(l => (l.uid === uid ? { ...l, ...patch } : l)) });
   const addLine = () => {
-    const nums = draft.lines.map(l => l.line_number).filter((n): n is number => n != null);
     const line: BidDraftLine = {
-      uid: newUid(), line_number: nums.length ? Math.max(...nums) + 1 : null, mpn_text: '', qty: null,
+      uid: newUid(), line_number: null, mpn_text: '', qty: null,
       manufacturer: '', item_group: '', description: '', conflict: '', mpn_alternatives: [],
       part_key: null, part: '', match: '', suggestions: [], alloc_mode: 'auto', allocations: [],
     };
@@ -102,9 +101,16 @@ export default function BidDetail({ id }: { id: number }) {
         </Button>
       )}
       {(bid.status === 'reserved' || bid.status === 'shipped') && (
-        <Button icon={<DownloadIcon />} onClick={() => exportPickList(bid, bid.pick_list || []).catch(() => toast('Export failed'))}>
-          拣货单 / Pick list
-        </Button>
+        <>
+          <Button icon={<DownloadIcon />} disabled={!bid.snapshot}
+            title={bid.snapshot ? 'Every part: before / removed by this bid / after' : 'No snapshot for this bid'}
+            onClick={() => exportBidSummary(bid).catch(() => toast('Export failed'))}>
+            汇总表 / Summary
+          </Button>
+          <Button icon={<DownloadIcon />} onClick={() => exportPickList(bid, bid.pick_list || []).catch(() => toast('Export failed'))}>
+            拣货单 / Pick list
+          </Button>
+        </>
       )}
       {bid.status === 'reserved' && (
         <>
@@ -164,17 +170,13 @@ export default function BidDetail({ id }: { id: number }) {
         </div>
       </div>
 
-      {bid.status === 'processing' && (
-        <div style={{ ...panel, marginTop: 16, padding: '18px 18px', fontSize: 13, color: 'var(--ink-2)' }}>
-          <div style={{ marginBottom: 6 }}>Reading the screenshot on the office GPU…</div>
-          <div style={{ fontSize: 12, color: 'var(--ink-3)' }}><ReadingLine s={bid as any} /></div>
-        </div>
-      )}
-      {bid.status === 'failed' && (
+      {bid.status === 'failed' && !(bid.log || []).length && (
         <div style={{ ...panel, marginTop: 16, padding: '14px 18px', borderColor: '#e4c4bb', background: '#fbf1ee', color: 'var(--err)', fontSize: 13 }}>
           {bid.error || 'Reading failed.'}
         </div>
       )}
+
+      <ProcessLog bid={bid} />
 
       {(bid.status === 'ready' || bid.status === 'reserved' || bid.status === 'shipped' || bid.status === 'discarded') && (
         <div style={{ marginTop: 16 }}>
@@ -202,6 +204,54 @@ export default function BidDetail({ id }: { id: number }) {
 }
 
 // ─────────────────────────────────────────────────────────── pieces
+
+const LOG_COLOR = { info: 'var(--ink-2)', ok: 'var(--accent-2)', warn: 'var(--warn-ink)', error: 'var(--err)' } as const;
+const LOG_MARK = { info: '·', ok: '✓', warn: '!', error: '✕' } as const;
+
+/** What happened to the screenshot, step by step — open while reading or after a failure. */
+function ProcessLog({ bid }: { bid: Bid }) {
+  const active = bid.status === 'processing' || bid.status === 'failed';
+  const [open, setOpen] = useState(active);
+  useEffect(() => { if (active) setOpen(true); }, [active]);
+  const log = bid.log || [];
+  if (!log.length) return null;
+  const last = log[log.length - 1];
+  const hasError = log.some(e => e.level === 'error');
+  return (
+    <div style={{ ...panel, marginTop: 16 }}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '9px 14px', background: 'none',
+        border: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--ink-3)', textAlign: 'left',
+      }}>
+        <ChevronIcon open={open} />
+        <span style={{ letterSpacing: '0.06em', textTransform: 'uppercase', fontSize: 11 }}>处理记录 / Processing log</span>
+        <span className="num" style={{ color: 'var(--ink-4)' }}>({log.length})</span>
+        {!open && (
+          <span style={{ marginLeft: 8, color: LOG_COLOR[last.level], overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+            {last.msg}
+          </span>
+        )}
+        {!open && hasError && last.level !== 'error' && <Badge tone="err">had errors</Badge>}
+      </button>
+      {open && (
+        <div style={{ borderTop: '1px solid var(--hair)', padding: '8px 14px 10px', maxHeight: 260, overflowY: 'auto' }}>
+          {log.map((e, i) => (
+            <div key={i} style={{ display: 'flex', gap: 10, fontSize: 12, lineHeight: 1.7, color: LOG_COLOR[e.level] }}>
+              <span className="num mono" style={{ color: 'var(--ink-4)', flexShrink: 0 }}>
+                {new Date(e.at).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
+              </span>
+              <span style={{ width: 10, flexShrink: 0, textAlign: 'center', fontWeight: 600 }}>{LOG_MARK[e.level]}</span>
+              <span style={{ minWidth: 0, wordBreak: 'break-word' }}>{e.msg}</span>
+            </div>
+          ))}
+          {bid.status === 'processing' && !bid.is_stale && (
+            <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 4, paddingLeft: 4 }}>… <ReadingLine s={bid as any} /></div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Input that saves on blur / Enter (so a slow save never fights the typing). */
 function MetaInput({ value, onCommit, placeholder, type, disabled, style }: {
@@ -276,10 +326,54 @@ function CheckBar({ bid, saving, onTotal }: { bid: Bid; saving: boolean; onTotal
 }
 
 function MatchBadge({ l }: { l: BidDraftLine }) {
-  if (!l.part_key) return <Badge tone="err">no match</Badge>;
-  if (l.match === 'owner') return <Badge tone="blue">picked</Badge>;
-  if (l.match === 'prefix' || l.match === 'near') return <Badge tone="warn">check</Badge>;
-  return <Badge tone="ok">{l.match === 'alias' ? 'learned' : 'match'}</Badge>;
+  const badge = !l.part_key ? <Badge tone="err">no match</Badge>
+    : l.match === 'owner' ? <Badge tone="blue">picked</Badge>
+    : l.match === 'prefix' || l.match === 'near' ? <Badge tone="warn">check</Badge>
+    : <Badge tone="ok">{l.match === 'alias' ? 'learned' : 'match'}</Badge>;
+  const notes = [l.match_note, l.conflict && `截图两段读法不一致：${l.conflict.replace('part read as ', '')}`].filter(Boolean) as string[];
+  if (!notes.length) return badge;
+  return (
+    <Tip lines={notes} tone={!l.part_key ? 'err' : l.match === 'prefix' || l.match === 'near' || l.conflict ? 'warn' : 'info'}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, cursor: 'help' }}>
+        {badge}
+        <span aria-hidden style={{
+          width: 14, height: 14, borderRadius: 7, fontSize: 10, lineHeight: '14px', textAlign: 'center',
+          background: 'var(--surface-2)', color: 'var(--ink-3)', border: '1px solid var(--hair-strong)',
+        }}>?</span>
+      </span>
+    </Tip>
+  );
+}
+
+/** Hover (or tap) explanation. Fixed-positioned so the scrolling table never clips it. */
+function Tip({ lines, tone, children }: { lines: string[]; tone: 'info' | 'warn' | 'err'; children: React.ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const show = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = r.top > 160;
+    setPos({ x: Math.min(Math.max(8, r.left + r.width / 2 - 170), window.innerWidth - 348), y: up ? r.top - 8 : r.bottom + 8, up });
+  };
+  const border = tone === 'err' ? '#e4c4bb' : tone === 'warn' ? '#e4d9b6' : 'var(--hair-strong)';
+  const bg = tone === 'err' ? '#fbf1ee' : tone === 'warn' ? '#fdf8ea' : 'var(--surface)';
+  return (
+    <span ref={ref} tabIndex={0} onMouseEnter={show} onMouseLeave={() => setPos(null)}
+      onFocus={show} onBlur={() => setPos(null)} onClick={() => (pos ? setPos(null) : show())}
+      style={{ display: 'inline-flex', outline: 'none' }}>
+      {children}
+      {pos && (
+        <span role="tooltip" style={{
+          position: 'fixed', left: pos.x, top: pos.y, transform: pos.up ? 'translateY(-100%)' : undefined,
+          width: 340, zIndex: 3000, padding: '9px 12px', borderRadius: 4, border: `1px solid ${border}`, background: bg,
+          boxShadow: '0 6px 20px rgba(0,0,0,.12)', fontSize: 12, lineHeight: 1.55, color: 'var(--ink-2)',
+          whiteSpace: 'normal', textAlign: 'left', fontFamily: 'inherit', pointerEvents: 'none',
+        }}>
+          {lines.map((t, i) => <span key={i} style={{ display: 'block', marginTop: i ? 6 : 0 }}>{t}</span>)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
@@ -296,7 +390,6 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 860 }}>
           <thead>
             <tr>
-              <th style={{ ...thS, width: 70 }}>Line</th>
               <th style={{ ...thS, minWidth: 190 }}>Buyer MPN</th>
               <th style={{ ...thS, width: 96, textAlign: 'right' }}>Qty</th>
               <th style={thS}>Our part</th>
@@ -307,7 +400,7 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
           </thead>
           <tbody>
             {draft.lines.length === 0 && (
-              <tr><td colSpan={7}><Empty label="No lines" sub="Add the bid's lines below." /></td></tr>
+              <tr><td colSpan={6}><Empty label="No lines" sub="Add the bid's lines below." /></td></tr>
             )}
             {draft.lines.map(l => {
               const info = check.lines[l.uid] || { errors: [], in_stock: 0, allocated: 0, yellow: false };
@@ -326,16 +419,12 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                     background: bad ? '#fdf6f4' : info.yellow ? '#fdf9ef' : undefined,
                   }}>
                     <td style={tdS}>
-                      <CellInput value={l.line_number == null ? '' : String(l.line_number)} width={56}
-                        onCommit={v => setLine(l.uid, { line_number: v.trim() === '' ? null : Number(v) || null })} />
-                    </td>
-                    <td style={tdS}>
                       <CellInput value={l.mpn_text} mono invalid={!l.mpn_text} width={180}
                         onCommit={v => setLine(l.uid, { mpn_text: v, match: '', part_key: null, alloc_mode: 'auto' })} />
                       {(l.manufacturer || l.item_group) && (
                         <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 3 }}>{[l.manufacturer, l.item_group].filter(Boolean).join(' · ')}</div>
                       )}
-                      {l.conflict && <div style={{ fontSize: 11, color: 'var(--warn-ink)', marginTop: 3 }}>⚠ {l.conflict}</div>}
+                      {l.conflict && <div style={{ fontSize: 11, color: 'var(--warn-ink)', marginTop: 3 }}>⚠ 截图读法不一致 — 对照截图</div>}
                     </td>
                     <td style={{ ...tdS, textAlign: 'right' }}>
                       <CellInput value={l.qty == null ? '' : String(l.qty)} align="right" width={84} invalid={!l.qty}
@@ -384,7 +473,7 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                   </tr>
                   {isOpen && l.part_key && (
                     <tr style={{ borderBottom: '1px solid var(--hair)' }}>
-                      <td colSpan={7} style={{ padding: '0 14px 12px 84px' }}>
+                      <td colSpan={6} style={{ padding: '0 14px 12px 28px' }}>
                         <AllocationEditor line={l} containers={containers} draft={draft}
                           onChange={allocations => setLine(l.uid, { allocations, alloc_mode: 'manual' })}
                           onAuto={() => setLine(l.uid, { alloc_mode: 'auto', allocations: [] })} />
@@ -494,17 +583,23 @@ function ReservedView({ bid }: { bid: Bid }) {
         <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--hair)', fontSize: 12, color: 'var(--ink-3)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <span>{lines.length} lines · <b className="num" style={{ color: 'var(--ink)' }}>{fmt(bid.total_qty)}</b> chips</span>
           {bid.reserved_at && <span>reserved {bid.reserved_at.slice(0, 10)}</span>}
+          {bid.snapshot && (
+            <span className="num" style={{ marginLeft: 'auto' }}>
+              库存 扣之前 <b style={{ color: 'var(--ink)' }}>{fmt(bid.snapshot.before)}</b>
+              {' '}− 本次 <b style={{ color: 'var(--warn)' }}>{fmt(bid.snapshot.removed)}</b>
+              {' '}= 扣之后 <b style={{ color: 'var(--accent-2)' }}>{fmt(bid.snapshot.after)}</b>
+            </span>
+          )}
         </div>
         <div className="table-scroll">
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
             <thead><tr>
-              <th style={thS}>Line</th><th style={thS}>Buyer MPN</th><th style={thS}>Our part</th>
+              <th style={thS}>Buyer MPN</th><th style={thS}>Our part</th>
               <th style={{ ...thS, textAlign: 'right' }}>Qty</th>
             </tr></thead>
             <tbody>
               {lines.map(l => (
                 <tr key={l.uid} style={{ borderTop: '1px solid var(--hair)' }}>
-                  <td style={tdS} className="num">{l.line_number ?? '—'}</td>
                   <td style={tdS} className="mono">{l.mpn_text}</td>
                   <td style={{ ...tdS, color: 'var(--ink-2)' }} className="mono">{l.part}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">{fmt(l.qty)}</td>

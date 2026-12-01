@@ -129,6 +129,20 @@ class StockTests(StockFixture):
         self.assertTrue(any('TOTAL' in e for e in errs))
         self.assertTrue(any('Only 700 in stock' in e for e in errs))
 
+    def test_only_msft_orders_are_stock(self):
+        other = SO.objects.create(so_number='VP-1', vendor=Vendor.objects.create(name='Vantage Point'),
+                                  inbound_date=date(2026, 8, 1))
+        self._line(self._pallet(other, 1, self.slkm8.mpn), 1, self.slkm8, 999)
+        self.assertEqual({r['part']: r['harvested'] for r in bids.summary()}['SLKM8'], 700)
+
+    def test_check_badges_explain_the_difference(self):
+        d = self.draft((1, 'NT5CB64M16FP-DH', 5), (2, 'EP4CE15F23C9LN', 5), (3, 'SLKM8', 5))
+        notes = [l['match_note'] for l in d['lines']]
+        self.assertIn('后缀 “-DH”', notes[0])
+        self.assertIn('S/5', notes[1])
+        self.assertEqual(notes[2], '')
+        self.assertIn('“G”', bids.explain('THGBMF6C1LBAIL', 'THGBMFG6C1LBAIL', 'near'))
+
     def test_conflicting_reading_prefers_the_one_that_matches(self):
         d = bids.normalize(bids.from_transcription({'total': None, 'lines': [
             {'line_number': 1, 'mpn': 'SLKM9', 'qty': 5}],
@@ -156,6 +170,26 @@ class ConfirmTests(StockFixture):
         self.assertEqual((rows['EP4CE1SF23C9LN']['shipped'], rows['EP4CE1SF23C9LN']['reserved']), (60, 0))
         with self.assertRaises(bids.BidError):
             bids.unreserve(b)                                       # shipped is final
+
+    def test_snapshot_lists_every_part_and_is_frozen(self):
+        b = self.make_bid(self.draft((1, 'SLKM8', 350)))
+        bids.confirm(b, b.draft)
+        snap = b.snapshot
+        rows = {r['part']: r for r in snap['parts']}
+        self.assertEqual(set(rows), {'SLKM8', 'EP4CE1SF23C9LN', 'NT5CB64M16FP'})     # untouched parts too
+        self.assertEqual((rows['SLKM8']['before'], rows['SLKM8']['removed'], rows['SLKM8']['after']), (700, 350, 350))
+        self.assertEqual((rows['NT5CB64M16FP']['removed'], rows['NT5CB64M16FP']['after']), (0, 40))
+        self.assertEqual([(s['so_number'], s['before'], s['removed'], s['after']) for s in rows['SLKM8']['sos']],
+                         [('S05-000617', 300, 300, 0), ('S06-000954', 400, 50, 350)])
+        self.assertEqual((snap['before'], snap['removed'], snap['after']), (840, 350, 490))
+        # A later bid starts from the first one's "after" and leaves its snapshot alone.
+        b2 = self.make_bid(self.draft((1, 'SLKM8', 10)))
+        bids.confirm(b2, b2.draft)
+        self.assertEqual({r['part']: r['before'] for r in b2.snapshot['parts']}['SLKM8'], 350)
+        b.refresh_from_db()
+        self.assertEqual(b.snapshot, snap)
+        bids.unreserve(b2)
+        self.assertIsNone(b2.snapshot)
 
     def test_unreserve(self):
         b = self.make_bid(self.draft((200, 'SLKM8', 100)))
@@ -259,6 +293,19 @@ class ApiTests(StockFixture):
         r = self.client.post(f'/product/bids/{bid["id"]}/ship/', {'shipped_date': '2026-12-05', 'po_number': 'PO9'},
                              format='json')
         self.assertEqual((r.json()['status'], r.json()['po_number']), ('shipped', 'PO9'))
+        log = [e['msg'] for e in r.json()['log']]
+        for expected in ('截图已上传', '发送截图', '已接收', '收到 office', '识别完成', '已对到库存料号 2 / 2',
+                         '确认扣库存', '标记出货'):
+            self.assertTrue(any(expected in m for m in log), (expected, log))
+
+    def test_unreachable_analyzer_is_logged_as_error(self):
+        import requests as rq
+        with mock.patch('product.bid_scan.requests.post', side_effect=rq.ConnectionError('down')):
+            r = self.client.post('/product/bids/', {'image': jpeg('paul.jpg')}, format='multipart')
+        b = r.json()
+        self.assertEqual(b['status'], 'failed')
+        self.assertEqual(b['log'][-1]['level'], 'error')
+        self.assertIn('网络或 office 服务器问题', b['log'][-1]['msg'])
 
     def test_manual_bid_and_permissions(self):
         r = self.client.post('/product/bids/', {'name': 'By hand'}, format='json')

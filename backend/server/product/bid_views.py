@@ -24,6 +24,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from . import bid_scan, bids, scan_analyzer
+from .bid_scan import add_log
 from .models import Bid
 from .scan_views import _check_image
 from .views import IsAdminOrManager
@@ -71,6 +72,7 @@ def _summary(request, b, snap=None):
         'reserved_at': b.reserved_at.isoformat() if b.reserved_at else None,
         'shipped_date': b.shipped_date.isoformat() if b.shipped_date else None,
         'line_count': n, 'total_qty': q, 'queue': queue,
+        'log': b.log or [],
     }
 
 
@@ -80,8 +82,25 @@ def _snapshot(items):
     return None
 
 
+def _note_progress(b, queue):
+    """States only visible while the page polls (waiting at the office, no result) → the log."""
+    if b.status != 'processing':
+        return
+    if b.is_stale:
+        bid_scan.log_once(b, '超过 35 分钟还没有结果：office 服务器可能关机/断网，或结果回传失败。请点 Read again 重试。',
+                          'error')
+    elif queue and queue.get('status') == 'waiting':
+        bid_scan.log_once(b, f'office 服务器暂停排队：{queue.get("wait_reason") or "暂时不可用"}（会自动继续）', 'warn')
+    elif queue and (queue.get('position') or 0) > 1:
+        bid_scan.log_once(b, f'排队中：前面还有 {queue.get("images_ahead", 0)} 张图')
+
+
 def _full(request, b, draft=None):
     out = _summary(request, b, _snapshot([b]))
+    _note_progress(b, out['queue'])
+    if b.status == 'processing':
+        b.refresh_from_db(fields=['log'])
+        out['log'] = b.log or []
     out['transcription'] = b.transcription
     if b.status == 'ready':
         parts = bids.stock()
@@ -98,6 +117,7 @@ def _full(request, b, draft=None):
         out['parts'] = []
     if b.status in ('reserved', 'shipped'):
         out['pick_list'] = bids.pick_list(b)
+        out['snapshot'] = b.snapshot
     return out
 
 
@@ -106,6 +126,11 @@ def _get(pk, lock=False):
     if lock:
         qs = qs.select_for_update()
     return qs.filter(pk=pk).first()
+
+
+def _who(request):
+    u = getattr(request, 'user', None)
+    return f'{u.username} ' if u and u.is_authenticated else ''
 
 
 def _apply_meta(b, data):
@@ -151,12 +176,15 @@ def bid_list_create(request):
         if problem:
             return _bad(problem)
         b.image, b.status, b.attempts, b.processing_started_at = f, 'processing', 1, timezone.now()
+        b.log = [{'at': timezone.now().isoformat(), 'level': 'info',
+                  'msg': f'截图已上传（{f.name}，{max(1, f.size // 1024)} KB）'}]
         with transaction.atomic():
             b.save()
             bid_scan.start_processing(b.id)      # after commit (inline in tests)
         b.refresh_from_db()
     else:
         b.status, b.draft = 'ready', {'total': None, 'lines': []}
+        b.log = [{'at': timezone.now().isoformat(), 'level': 'info', 'msg': '手动新建（不读截图）'}]
         b.save()
     return Response(_full(request, b), status=status.HTTP_201_CREATED)
 
@@ -172,7 +200,7 @@ def bid_detail(request, pk):
             _apply_meta(b, request.data)
         except bids.BidError as e:
             return _bad(str(e))
-        b.save()
+        b.save(update_fields=[f for f in META_FIELDS if f in request.data] + ['updated_at'])
     return Response(_full(request, b))
 
 
@@ -201,9 +229,12 @@ def bid_confirm(request, pk):
             b = _get(pk, lock=True)
             if b is None:
                 return _not_found()
-            bids.confirm(b, request.data.get('draft'))
+            res = bids.confirm(b, request.data.get('draft'))
     except bids.BidError as e:
         return _bad(str(e), e.status)
+    add_log(b.id, f'{_who(request)}确认扣库存：{res["lines"]} 行，{res["qty"]:,} 颗，'
+                  f'从 {res["containers"]} 盘取货', 'ok')
+    b.refresh_from_db()
     return Response(_full(request, b))
 
 
@@ -218,6 +249,8 @@ def bid_unreserve(request, pk):
             bids.unreserve(b)
     except bids.BidError as e:
         return _bad(str(e), e.status)
+    add_log(b.id, f'{_who(request)}取消扣库存，芯片已退回库存', 'warn')
+    b.refresh_from_db()
     return Response(_full(request, b))
 
 
@@ -232,6 +265,8 @@ def bid_ship(request, pk):
         bids.ship(b, d, request.data.get('buyer'), request.data.get('po_number'))
     except bids.BidError as e:
         return _bad(str(e), e.status)
+    add_log(b.id, f'{_who(request)}标记出货（提货日 {d.isoformat()}）', 'ok')
+    b.refresh_from_db()
     return Response(_full(request, b))
 
 
@@ -245,6 +280,8 @@ def bid_discard(request, pk):
         return _bad('Release the reserved chips first; a shipped bid cannot be discarded.')
     b.status = 'discarded'
     b.save(update_fields=['status', 'updated_at'])
+    add_log(b.id, f'{_who(request)}放弃这个 bid', 'warn')
+    b.refresh_from_db()
     return Response(_full(request, b))
 
 

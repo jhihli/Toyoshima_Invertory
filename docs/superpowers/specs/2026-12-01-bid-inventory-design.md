@@ -67,6 +67,17 @@ suggestions first), expand a line to change which containers it takes from → *
 stock) → reserved: pick list (on screen grouped by pallet, and Excel), **Release** back to
 review, or **Shipped** (pick-up date, buyer, PO) which is final.
 
+## Follow-up (2026-12-01, owner review)
+
+- Stock counts **MSFT orders only** (`bids.STOCK_VENDOR`).
+- Line Number is no longer shown, edited or checked (still used to merge strips).
+- Match badges explain themselves on hover (`bids.explain`, Chinese text).
+- Bid summary Excel (汇总表 / Summary, on the bid page once confirmed): every part before / removed
+  / after, plus a By SO sheet. Built from `Bid.snapshot`, frozen at confirm (later bids don't change
+  it; release clears it).
+- Processing log per bid (`Bid.log`, migration 0060): every step and every network / server error,
+  plus who confirmed / released / shipped.
+
 ## API
 
 See `.claude/rules/api.md` (Bids section).

@@ -27,6 +27,28 @@ PROFILE = 'bid-table'
 _TASK = re.compile(r'^bid-scan-(\d+)-a(\d+)$')
 
 
+LOG_MAX = 200
+
+
+def add_log(bid_id, msg, level='info'):
+    """Append one line to a bid's processing log (info | ok | warn | error). Row-locked, so the
+    background thread, the analyzer callback and the views never overwrite each other."""
+    with transaction.atomic():
+        b = Bid.objects.select_for_update().filter(pk=bid_id).only('id', 'log').first()
+        if b is None:
+            return
+        entry = {'at': timezone.now().isoformat(), 'level': level, 'msg': str(msg)[:500]}
+        b.log = ((b.log or []) + [entry])[-LOG_MAX:]
+        b.save(update_fields=['log'])
+
+
+def log_once(bid, msg, level='info'):
+    """add_log unless it is already the latest entry (states noticed while the page polls)."""
+    last = bid.log[-1] if bid.log else {}
+    if last.get('msg') != msg:
+        add_log(bid.id, msg, level)
+
+
 def task_id(bid):
     return f'bid-scan-{bid.id}-a{bid.attempts}'
 
@@ -53,10 +75,11 @@ def _run(bid_id, work):
     close_old_connections()
     try:
         work(bid_id)
-    except Exception:
+    except Exception as e:
         log.exception('bid scan %s crashed', bid_id)
         Bid.objects.filter(pk=bid_id, status='processing').update(
             status='failed', error='Unexpected server error while reading; retry.')
+        add_log(bid_id, f'服务器内部错误：{type(e).__name__}: {e}', 'error')
     finally:
         connection.close()
 
@@ -69,24 +92,36 @@ def _finish(bid, attempt, **fields):
     return bool(n)
 
 
-def fail(bid, attempt, error):
-    return _finish(bid, attempt, status='failed', error=error)
+def fail(bid, attempt, error, **fields):
+    ok = _finish(bid, attempt, status='failed', error=error, **fields)
+    if ok:
+        add_log(bid.id, f'失败：{error}', 'error')
+    return ok
 
 
 def complete(bid, attempt, texts, model):
     transcription = bid_reader.merge_strips(texts)
+    n, total = len(transcription['lines']), transcription['total']
+    add_log(bid.id, f'识别完成：截图分 {len(texts)} 段读取，读到 {n} 行'
+                    + (f'，TOTAL {total:,}' if total is not None else '，没有读到 TOTAL 行'))
+    if transcription['conflicts']:
+        add_log(bid.id, f'{len(transcription["conflicts"])} 处两段读法不一致，已在对应行标黄，请对照截图', 'warn')
     if not transcription['lines']:
-        return _finish(bid, attempt, status='failed', transcription=transcription, model=model[:64],
-                       error='No table rows were found in this screenshot. Make sure the table '
-                             '(MPN … Quantity columns) is in the picture, or add the lines by hand.')
+        return fail(bid, attempt, 'No table rows were found in this screenshot. Make sure the table '
+                                  '(MPN … Quantity columns) is in the picture, or add the lines by hand.',
+                    transcription=transcription, model=model[:64])
     try:
         draft = bids.normalize(bids.from_transcription(transcription))
     except Exception as e:
         log.exception('bid scan %s: draft failed', bid.pk)
-        return _finish(bid, attempt, status='failed', transcription=transcription, model=model[:64],
-                       error=f'Read OK, but building the draft failed: {e}')
-    return _finish(bid, attempt, status='ready', transcription=transcription, draft=draft,
-                   model=model[:64], error='')
+        return fail(bid, attempt, f'Read OK, but building the draft failed: {e}',
+                    transcription=transcription, model=model[:64])
+    ok = _finish(bid, attempt, status='ready', transcription=transcription, draft=draft,
+                 model=model[:64], error='')
+    if ok:
+        matched = sum(1 for l in draft['lines'] if l['part_key'])
+        add_log(bid.id, f'已对到库存料号 {matched} / {n} 行，等待审核', 'ok' if matched == n else 'warn')
+    return ok
 
 
 def _image_bytes(bid):
@@ -99,6 +134,7 @@ def submit(bid_id):
     if bid is None or bid.status != 'processing':
         return
     attempt = bid.attempts
+    add_log(bid.id, f'第 {attempt} 次读取：发送截图到 office GPU 图像识别服务器…')
     if not (settings.IMAGE_ANALYZER_API_KEY and settings.IMAGE_ANALYZER_CALLBACK_URL):
         fail(bid, attempt, 'The image analyzer is not configured on the server (IMAGE_ANALYZER_* settings).')
         return
@@ -113,11 +149,12 @@ def submit(bid_id):
         return
     except requests.RequestException as e:
         fail(bid, attempt, f'Could not reach the image analyzer on the office GPU server: {type(e).__name__}. '
-                           'Is it on? Retry once it is.')
+                           'Is it on? Retry once it is. (网络或 office 服务器问题)')
         return
     if r.status_code not in (200, 202):
         fail(bid, attempt, f'Image analyzer refused the screenshot ({r.status_code}): {scan_analyzer._detail(r)}')
         return
+    add_log(bid.id, 'office 服务器已接收，排队等待识别', 'ok')
     body = r.json()
     if body.get('status') in ('done', 'failed'):
         apply_result(body)
@@ -137,6 +174,9 @@ def apply_result(payload):
     if payload.get('status') != 'done' or first.get('status') != 'ok':
         return fail(bid, attempt, 'The image analyzer could not read this screenshot: '
                     + (first.get('error') or payload.get('error') or 'unknown error'))
+    usage = first.get('usage') or {}
+    add_log(bid.id, f'收到 office 服务器的识别结果（{payload.get("model") or "model"}，'
+                    f'{usage.get("output_tokens", 0)} tokens）')
     return complete(bid, attempt, first.get('texts') or {}, f"analyzer:{payload.get('model', '')}")
 
 
@@ -148,6 +188,7 @@ def read_direct(bid_id):
     attempt = bid.attempts
     base = getattr(settings, 'OLLAMA_URL', 'http://100.125.238.26:11434').rstrip('/')
     model = getattr(settings, 'CHECKLIST_SCAN_OLLAMA_MODEL', 'qwen3-vl:8b-instruct')
+    add_log(bid.id, f'第 {attempt} 次读取：直接调用本地模型 {model}…')
     try:
         data, _ = _image_bytes(bid)
         texts, _usage = bid_reader.read_strips(
@@ -158,7 +199,8 @@ def read_direct(bid_id):
         fail(bid, attempt, str(e))
         return
     except requests.RequestException as e:
-        fail(bid, attempt, f'Could not reach the local model at {base} (is the office GPU PC on?): {e}')
+        fail(bid, attempt, f'Could not reach the local model at {base}: {type(e).__name__}. '
+                           'Is the office GPU PC on? (网络或 office 服务器问题)')
         return
     except (RuntimeError, ValueError, OSError) as e:
         fail(bid, attempt, f'Local model error {e}')
@@ -171,6 +213,7 @@ def queue_retry(bid):
     bid.attempts += 1
     bid.processing_started_at = timezone.now()
     bid.save(update_fields=['status', 'attempts', 'error', 'processing_started_at', 'updated_at'])
+    add_log(bid.id, '重新读取截图')
     start_processing(bid.id)
 
 
