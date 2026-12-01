@@ -31,7 +31,14 @@ export interface BidDraftLine {
   /** Why the line matched this way (shown on hovering the match badge). */
   match_note?: string;
   suggestions: { key: string; part: string }[];
+  /** Take from this SO first (then first-in-first-out); '' = first-in-first-out only. */
+  prefer_so?: string;
+  /** The owner's fixed picks: exactly this many from that container (0 = never from it). The
+   *  rest of the line is filled automatically. */
+  pins?: BidAlloc[];
+  /** 'manual' when the line has pins (derived by the server). */
   alloc_mode: 'auto' | 'manual';
+  /** What the line takes — derived by the server from pins + auto-fill. */
   allocations: BidAlloc[];
 }
 

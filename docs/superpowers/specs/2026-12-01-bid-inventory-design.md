@@ -78,6 +78,13 @@ review, or **Shipped** (pick-up date, buyer, PO) which is final.
 - Processing log per bid (`Bid.log`, migration 0060): every step and every network / server error,
   plus who confirmed / released / shipped.
 
+## Choosing containers (2026-12-01)
+
+Per line: **优先从 SO** (`prefer_so`: that order first, then FIFO) and **pins** (a number typed
+in Take = exactly that many from that container, 0 = skip it, empty = let the system decide).
+Whatever the pins leave short is filled automatically, so the line always adds up. Confirm takes
+the shown allocations as-is (pins, no auto-fill) and re-validates them.
+
 ## API
 
 See `.claude/rules/api.md` (Bids section).

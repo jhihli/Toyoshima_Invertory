@@ -352,7 +352,8 @@ scans; crops/prompt in both `product/bid_reader.py` and the agent's `profiles.py
 
 - Stock is never stored: `product/bids.py` — a container is a Checklist line of an **MSFT** order
   (`STOCK_VENDOR`) with a chip, not NG, qty > 0; available = qty − Σ BidAllocation. Parts group on `fuzzy_key(chip_mpn)` across boards.
-  FIFO = SO inbound date, SO, pallet seq, line. `bids.normalize()` derives a draft (matching,
+  FIFO = SO inbound date, SO, pallet seq, line. Per line the owner may set `prefer_so` (that SO
+  first, then FIFO) and `pins` (exact qty from a container, 0 = never); the rest is auto-filled. `bids.normalize()` derives a draft (matching,
   allocation), `bids.confirm()` is the single writer (row locks, 409 when stock moved).
 - A checklist line with allocations can't drop below them, go NG, change part or be deleted
   (`Checklist.save()` → `SoldStockError`; BidAllocation PROTECT also blocks pallet/SO delete).

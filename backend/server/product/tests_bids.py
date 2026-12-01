@@ -123,6 +123,38 @@ class StockTests(StockFixture):
             {'checklist_id': self.c['new_slkm8'].id, 'qty': 50}])
         self.assertEqual(bids.check(d)['errors'], [])
 
+    def _redo(self, d, **line):
+        d['lines'][0].update(line)
+        return bids.normalize(d)
+
+    def test_preferred_so_first_then_fifo(self):
+        d = self._redo(self.draft((1, 'SLKM8', 450)), prefer_so='S06-000954')
+        self.assertEqual(d['lines'][0]['allocations'], [
+            {'checklist_id': self.c['new_slkm8'].id, 'qty': 400},
+            {'checklist_id': self.c['old_slkm8'].id, 'qty': 50}])
+        self.assertEqual(d['lines'][0]['alloc_mode'], 'auto')
+
+    def test_pins_are_kept_and_the_rest_is_filled(self):
+        old, new = self.c['old_slkm8'].id, self.c['new_slkm8'].id
+        d = self._redo(self.draft((1, 'SLKM8', 350)), pins=[{'checklist_id': new, 'qty': 100}])
+        self.assertEqual(d['lines'][0]['allocations'], [{'checklist_id': new, 'qty': 100},
+                                                        {'checklist_id': old, 'qty': 250}])
+        self.assertEqual(d['lines'][0]['alloc_mode'], 'manual')
+        self.assertEqual(bids.check(d)['errors'], [])
+        # 0 = never take from that container; the rest comes from elsewhere.
+        d = self._redo(self.draft((1, 'SLKM8', 350)), pins=[{'checklist_id': old, 'qty': 0}])
+        self.assertEqual(d['lines'][0]['allocations'], [{'checklist_id': new, 'qty': 350}])
+        # A pin larger than the container is clipped.
+        d = self._redo(self.draft((1, 'SLKM8', 350)), pins=[{'checklist_id': old, 'qty': 999}])
+        self.assertEqual(d['lines'][0]['allocations'], [{'checklist_id': old, 'qty': 300},
+                                                        {'checklist_id': new, 'qty': 50}])
+
+    def test_drafts_saved_before_pins_still_load(self):
+        old = self.c['old_slkm8'].id
+        d = bids.normalize({'lines': [{'mpn_text': 'SLKM8', 'qty': 20, 'alloc_mode': 'manual',
+                                       'allocations': [{'checklist_id': old, 'qty': 20}]}]})
+        self.assertEqual(d['lines'][0]['pins'], [{'checklist_id': old, 'qty': 20}])
+
     def test_shortage_and_total_mismatch_block(self):
         d = self.draft((200, 'SLKM8', 900), total=901)
         errs = bids.check(d)['errors']

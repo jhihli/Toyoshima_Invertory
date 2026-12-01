@@ -11,7 +11,13 @@ A bid's `draft` is what the review screen edits:
     {"total": 5876 | null,
      "lines": [{"uid", "line_number", "mpn_text", "qty", "manufacturer", "item_group",
                 "description", "conflict", "part_key", "part", "match", "suggestions",
+                "prefer_so": "" | so_number, "pins": [{"checklist_id", "qty"}],
                 "alloc_mode": "auto" | "manual", "allocations": [{"checklist_id", "qty"}]}]}
+
+Allocation: `pins` are the owner's own choices — a container with a number is taken exactly
+that many (0 = never take from it). Whatever the pins leave short is filled automatically,
+first from `prefer_so` (if set), then first-in-first-out. `allocations` is always derived;
+`alloc_mode` is "manual" when the line has pins.
 
 `normalize()` is the single place a draft is (re)derived: matching, FIFO allocation for
 `auto` lines, clipping of manual ones. `confirm()` is the single writer; it re-validates
@@ -226,8 +232,9 @@ def normalize(draft, parts=None):
              'description': str(raw.get('description') or '')[:500],
              'conflict': str(raw.get('conflict') or ''),
              'mpn_alternatives': [str(v) for v in raw.get('mpn_alternatives') or []],
-             'alloc_mode': 'manual' if raw.get('alloc_mode') == 'manual' else 'auto',
-             'allocations': raw.get('allocations') if isinstance(raw.get('allocations'), list) else []}
+             'prefer_so': str(raw.get('prefer_so') or '')[:100],
+             'pins': _pins(raw),
+             'autofill': raw.get('autofill', True) is not False}
         if raw.get('match') == 'owner' and raw.get('part_key') in parts:
             l['part_key'], l['match'] = raw['part_key'], 'owner'
             _, _, l['suggestions'] = resolve(l['mpn_text'], parts, aliases)
@@ -242,35 +249,59 @@ def normalize(draft, parts=None):
         l['match_note'] = explain(l['mpn_text'], l['part'], l['match'])
         lines.append(l)
 
-    # Manual allocations first (clipped), then FIFO for the auto lines from what is left.
+    # Every line's pins first (clipped to what is there), then the auto-fill of what is short.
     used = Counter()
     for l in lines:
-        if l['alloc_mode'] != 'manual':
-            continue
-        avail = {c['checklist_id']: c['available'] for c in parts.get(l['part_key'], {}).get('containers', [])}
-        clean = []
-        for a in l['allocations']:
-            cid, q = _int((a or {}).get('checklist_id')), _int((a or {}).get('qty'))
-            if cid in avail and q and q > 0:
-                q = min(q, avail[cid] - used[cid])
-                if q > 0:
-                    clean.append({'checklist_id': cid, 'qty': q})
-                    used[cid] += q
-        l['allocations'] = clean
+        conts = parts.get(l['part_key'], {}).get('containers', []) if l['part_key'] else []
+        avail = {c['checklist_id']: c['available'] for c in conts}
+        pins, l['allocations'] = [], []
+        for cid, q in l['pins']:
+            if cid not in avail:
+                continue                               # part changed, or container gone
+            q = max(0, min(q, avail[cid] - used[cid]))
+            pins.append({'checklist_id': cid, 'qty': q})
+            if q:
+                l['allocations'].append({'checklist_id': cid, 'qty': q})
+                used[cid] += q
+        l['pins'] = pins
     for l in lines:
-        if l['alloc_mode'] != 'auto':
+        autofill = l.pop('autofill')
+        need = (l['qty'] or 0) - sum(a['qty'] for a in l['allocations'])
+        if not autofill or not l['part_key'] or need <= 0:
             continue
-        l['allocations'] = []
-        need = l['qty'] or 0
-        for c in parts.get(l['part_key'], {}).get('containers', []) if l['part_key'] else []:
+        fixed = {p['checklist_id'] for p in l['pins']}
+        conts = parts.get(l['part_key'], {}).get('containers', [])
+        if l['prefer_so']:
+            conts = sorted(conts, key=lambda c: c['so_number'] != l['prefer_so'])   # stable: FIFO within
+        for c in conts:
             if need <= 0:
                 break
+            if c['checklist_id'] in fixed:
+                continue
             take = min(need, c['available'] - used[c['checklist_id']])
             if take > 0:
                 l['allocations'].append({'checklist_id': c['checklist_id'], 'qty': take})
                 used[c['checklist_id']] += take
                 need -= take
+    for l in lines:
+        l['alloc_mode'] = 'manual' if l['pins'] else 'auto'
     return {'total': _int(src.get('total')), 'lines': lines}
+
+
+def _pins(raw):
+    """[(checklist_id, qty)] from a draft line. Drafts from before pins existed carried a
+    manual line's choices in `allocations`."""
+    src = raw.get('pins')
+    if not isinstance(src, list):
+        src = raw.get('allocations') if raw.get('alloc_mode') == 'manual' else []
+    out, seen = [], set()
+    for a in src if isinstance(src, list) else []:
+        cid, q = _int((a or {}).get('checklist_id')), _int((a or {}).get('qty'))
+        if cid is None or q is None or q < 0 or cid in seen:
+            continue
+        seen.add(cid)
+        out.append((cid, q))
+    return out
 
 
 def check(draft, parts=None):
@@ -325,8 +356,9 @@ def confirm(bid, draft):
         raise BidError(f'This bid is {bid.get_status_display().lower()}; only a bid under review can be confirmed.')
     if not isinstance(draft, dict):
         raise BidError('draft must be an object')
-    frozen = {**draft, 'lines': [{**l, 'alloc_mode': 'manual'} for l in draft.get('lines') or []
-                                 if isinstance(l, dict)]}
+    # Take the allocations exactly as shown: pin each, no auto-fill.
+    frozen = {**draft, 'lines': [{**l, 'pins': l.get('allocations') or [], 'autofill': False}
+                                 for l in draft.get('lines') or [] if isinstance(l, dict)]}
     ids = {_int(a.get('checklist_id')) for l in frozen['lines'] for a in l.get('allocations') or []
            if isinstance(a, dict)}
     list(Checklist.objects.select_for_update().filter(pk__in=ids).values_list('id', flat=True))

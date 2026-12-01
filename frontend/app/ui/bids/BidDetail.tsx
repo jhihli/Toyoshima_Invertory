@@ -503,7 +503,7 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                   }}>
                     <td style={tdS}>
                       <CellInput value={l.mpn_text} mono invalid={!l.mpn_text} width={180}
-                        onCommit={v => setLine(l.uid, { mpn_text: v, match: '', part_key: null, alloc_mode: 'auto' })} />
+                        onCommit={v => setLine(l.uid, { mpn_text: v, match: '', part_key: null, pins: [], prefer_so: '' })} />
                       {(l.manufacturer || l.item_group) && (
                         <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 3 }}>{[l.manufacturer, l.item_group].filter(Boolean).join(' · ')}</div>
                       )}
@@ -511,14 +511,14 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                     </td>
                     <td style={{ ...tdS, textAlign: 'right' }}>
                       <CellInput value={l.qty == null ? '' : String(l.qty)} align="right" width={84} invalid={!l.qty}
-                        onCommit={v => setLine(l.uid, { qty: Number(v.replace(/,/g, '')) || null, alloc_mode: 'auto' })} />
+                        onCommit={v => setLine(l.uid, { qty: Number(v.replace(/,/g, '')) || null })} />
                     </td>
                     <td style={tdS}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <select value={l.part_key || ''} className="mono"
                           onChange={e => setLine(l.uid, e.target.value
-                            ? { part_key: e.target.value, match: 'owner', alloc_mode: 'auto', allocations: [] }
-                            : { part_key: null, match: '', alloc_mode: 'auto' })}
+                            ? { part_key: e.target.value, match: 'owner', pins: [], prefer_so: '' }
+                            : { part_key: null, match: '', pins: [], prefer_so: '' })}
                           style={{
                             height: 28, fontSize: 12, borderRadius: 3, padding: '0 6px', width: 210,
                             border: `1px solid ${l.part_key ? 'var(--hair-strong)' : 'var(--err)'}`, background: 'var(--surface)', color: 'var(--ink)',
@@ -545,7 +545,8 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                           <ChevronIcon open={isOpen} />
                           <span className="num">{fmt(info.allocated)} / {fmt(l.qty)}</span>
                           <span style={{ color: 'var(--ink-3)' }} title={`${pallets} pallet${pallets === 1 ? '' : 's'}`}>· {l.allocations.length} container{l.allocations.length === 1 ? '' : 's'}</span>
-                          {l.alloc_mode === 'manual' && <Badge tone="blue">manual</Badge>}
+                          {l.prefer_so && <Badge tone="ok">优先 {l.prefer_so}</Badge>}
+                          {l.alloc_mode === 'manual' && <Badge tone="blue">手动</Badge>}
                         </button>
                       ) : <span style={{ color: 'var(--ink-4)' }}>—</span>}
                       {info.errors.map((e, i) => <div key={i} style={{ fontSize: 11, color: 'var(--err)', marginTop: 3 }}>{e}</div>)}
@@ -558,8 +559,7 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
                     <tr style={{ borderBottom: '1px solid var(--hair)' }}>
                       <td colSpan={6} style={{ padding: '0 14px 12px 28px' }}>
                         <AllocationEditor line={l} containers={containers} draft={draft}
-                          onChange={allocations => setLine(l.uid, { allocations, alloc_mode: 'manual' })}
-                          onAuto={() => setLine(l.uid, { alloc_mode: 'auto', allocations: [] })} />
+                          onChange={patch => setLine(l.uid, patch)} />
                       </td>
                     </tr>
                   )}
@@ -576,33 +576,63 @@ function LinesEditor({ bid, open, setOpen, setLine, removeLine, addLine }: {
   );
 }
 
-function AllocationEditor({ line, containers, draft, onChange, onAuto }: {
+function AllocationEditor({ line, containers, draft, onChange }: {
   line: BidDraftLine; containers: NonNullable<Bid['containers']>[string]; draft: BidDraft;
-  onChange: (a: { checklist_id: number; qty: number }[]) => void; onAuto: () => void;
+  onChange: (patch: Partial<BidDraftLine>) => void;
 }) {
   const take = new Map(line.allocations.map(a => [a.checklist_id, a.qty]));
+  const pins = new Map((line.pins || []).map(p => [p.checklist_id, p.qty]));
+  const prefer = line.prefer_so || '';
   // What other lines of this draft already take from each container.
   const others = new Map<number, number>();
   for (const l of draft.lines) if (l.uid !== line.uid) for (const a of l.allocations) others.set(a.checklist_id, (others.get(a.checklist_id) || 0) + a.qty);
   const [all, setAll] = useState(false);
-  const usable = containers.filter(c => c.available > 0 || take.has(c.checklist_id));
-  const lastTaken = usable.reduce((m, c, i) => (take.has(c.checklist_id) ? i : m), -1);
-  const rows = all ? usable : usable.slice(0, Math.max(lastTaken + 1 + 3, 5));
+
+  // SOs that still hold this part, oldest first (containers arrive in FIFO order).
+  const soLeft = new Map<string, number>();
+  for (const c of containers) soLeft.set(c.so_number, (soLeft.get(c.so_number) || 0) + c.available);
+  const sos = Array.from(soLeft).filter(([, n]) => n > 0);
+
+  // Same order the server fills in: the preferred SO first, then first-in-first-out.
+  const ordered = prefer ? [...containers].sort((a, b) => Number(a.so_number !== prefer) - Number(b.so_number !== prefer)) : containers;
+  const usable = ordered.filter(c => c.available > 0 || take.has(c.checklist_id) || pins.has(c.checklist_id));
+  const lastUsed = usable.reduce((m, c, i) => (take.has(c.checklist_id) || pins.has(c.checklist_id) ? i : m), -1);
+  const rows = all ? usable : usable.slice(0, Math.max(lastUsed + 1 + 3, 5));
   const hidden = usable.length - rows.length;
-  const set = (cid: number, v: string) => {
-    const q = Math.max(0, Math.floor(Number(v.replace(/,/g, '')) || 0));
-    const next = new Map(take);
-    if (q > 0) next.set(cid, q); else next.delete(cid);
-    onChange(Array.from(next, ([checklist_id, qty]) => ({ checklist_id, qty })));
+
+  const setPin = (cid: number, v: string) => {
+    const next = new Map(pins);
+    if (v.trim() === '') next.delete(cid);                                  // empty: let the system decide
+    else next.set(cid, Math.max(0, Math.floor(Number(v.replace(/,/g, '')) || 0)));   // 0: never from it
+    onChange({ pins: Array.from(next, ([checklist_id, qty]) => ({ checklist_id, qty })) });
   };
   const th: React.CSSProperties = { ...thS, padding: '6px 10px', fontSize: 10.5 };
   const td: React.CSSProperties = { ...tdS, padding: '4px 10px', fontSize: 12 };
+  const modified = pins.size > 0 || !!prefer;
   return (
     <div style={{ border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--bg)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', fontSize: 12, color: 'var(--ink-3)', flexWrap: 'wrap' }}>
-        <span>Oldest order first. Type how many to take from a container to change it.</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', padding: '9px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--hair)' }}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink-2)' }}>
+          优先从
+          <select value={prefer} onChange={e => onChange({ prefer_so: e.target.value, pins: [] })}
+            style={{
+              height: 28, fontSize: 12, borderRadius: 3, padding: '0 6px', minWidth: 230,
+              border: `1px solid ${prefer ? 'var(--accent)' : 'var(--hair-strong)'}`, background: 'var(--surface)', color: 'var(--ink)',
+            }}>
+            <option value="">先进先出（最早入库的 SO 先取）</option>
+            {sos.map(([so, n]) => <option key={so} value={so}>{so} · {fmt(n)} left</option>)}
+          </select>
+          取货
+        </label>
         <div style={{ flex: 1 }} />
-        {line.alloc_mode === 'manual' && <Button size="sm" variant="ghost" onClick={onAuto}>Reset to first-in-first-out</Button>}
+        {modified && (
+          <Button size="sm" variant="ghost" onClick={() => onChange({ prefer_so: '', pins: [] })}>
+            恢复先进先出 / Reset
+          </Button>
+        )}
+      </div>
+      <div style={{ padding: '7px 10px', fontSize: 11.5, color: 'var(--ink-3)', lineHeight: 1.55 }}>
+        在 Take 填数量 = 固定从这盘取；填 <b>0</b> = 这盘不要；留空 = 交给系统。差多少颗系统会自动补齐{prefer ? `（先从 ${prefer}，再按先进先出）` : '（按先进先出）'}。
       </div>
       {rows.length === 0 ? (
         <div style={{ padding: '6px 10px 12px', fontSize: 12, color: 'var(--err)' }}>No stock left for this part.</div>
@@ -613,22 +643,36 @@ function AllocationEditor({ line, containers, draft, onChange, onAuto }: {
               <th style={th}>SO</th><th style={th}>Pallet</th><th style={th}>Container</th>
               <th style={{ ...th, textAlign: 'right' }}>Available</th>
               <th style={{ ...th, textAlign: 'right', width: 100 }}>Take</th>
+              <th style={{ ...th, width: 64 }} />
               <th style={{ ...th, textAlign: 'right' }}>Stays</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(c => {
               const t = take.get(c.checklist_id) || 0;
+              const pinned = pins.has(c.checklist_id);
               const avail = c.available - (others.get(c.checklist_id) || 0);
+              const shown = pinned ? String(pins.get(c.checklist_id)) : t ? String(t) : '';
               return (
-                <tr key={c.checklist_id} style={{ borderTop: '1px solid var(--hair)', background: t ? 'var(--accent-light)' : undefined }}>
-                  <td style={td} className="mono">{c.so_number}</td>
+                <tr key={c.checklist_id} style={{
+                  borderTop: '1px solid var(--hair)',
+                  background: t ? (pinned ? '#e6f0f7' : 'var(--accent-light)') : undefined,
+                }}>
+                  <td style={td} className="mono">
+                    {c.so_number}
+                    {prefer === c.so_number && <span style={{ marginLeft: 6, fontSize: 10.5, color: 'var(--accent-2)' }}>优先</span>}
+                  </td>
                   <td style={td}>#{c.pallet_seq} <span style={{ color: 'var(--ink-3)' }}>{c.pallet_label}</span></td>
                   <td style={{ ...td, color: 'var(--ink-2)' }} className="mono">{c.barcode}</td>
                   <td style={{ ...td, textAlign: 'right' }} className="num">{fmt(avail)}</td>
                   <td style={{ ...td, textAlign: 'right' }}>
-                    <CellInput value={t ? String(t) : ''} align="right" width={80} invalid={t > avail}
-                      onCommit={v => set(c.checklist_id, v)} />
+                    <CellInput value={shown} align="right" width={80} invalid={t > avail}
+                      onCommit={v => setPin(c.checklist_id, v)} />
+                  </td>
+                  <td style={{ ...td, fontSize: 11 }}>
+                    {pinned
+                      ? <span style={{ color: '#1a5f8b' }} title="你填的数量，系统不会改">{pins.get(c.checklist_id) ? '手动' : '不要'}</span>
+                      : t ? <span style={{ color: 'var(--ink-4)' }} title="系统自动补齐">自动</span> : null}
                   </td>
                   <td style={{ ...td, textAlign: 'right', color: 'var(--ink-3)' }} className="num">{fmt(Math.max(0, avail - t))}</td>
                 </tr>
