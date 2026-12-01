@@ -22,14 +22,9 @@ export default function SOListPage() {
   const toast = useToast();
   const isMobile = useIsMobile();
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const defaultDateFrom = useMemo(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth() - 1, 1).toISOString().slice(0, 10);
-  }, []);
-  const defaultDateTo = useMemo(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth() + 1, 1).toISOString().slice(0, 10);
-  }, []);
+  // Default range: the current calendar year, Jan 1 → Jan 1 of next year.
+  const defaultDateFrom = useMemo(() => `${new Date().getFullYear()}-01-01`, []);
+  const defaultDateTo = useMemo(() => `${new Date().getFullYear() + 1}-01-01`, []);
 
   const [sos, setSos] = useState<SO[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
