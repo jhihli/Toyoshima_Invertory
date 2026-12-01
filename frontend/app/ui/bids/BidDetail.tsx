@@ -6,7 +6,7 @@ import { apiErrorMessage } from '@/app/lib/api';
 import { bidApi, type Bid, type BidDraft, type BidDraftLine } from '@/app/lib/bidApi';
 import { exportBidSummary, exportPickList } from '@/app/lib/bidExcel';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
-import { ReadingLine, useTick } from '@/app/ui/pallet/ScanProgress';
+import { ReadingSteps } from './ReadingStatus';
 import {
   BidStatusBadge, ChevronIcon, DownloadIcon, ImageIcon, PlusIcon, RefreshIcon, TrashIcon, TruckIcon,
   fmt, iconBtn, panel,
@@ -38,7 +38,6 @@ export default function BidDetail({ id }: { id: number }) {
   useEffect(() => { load(); }, [load]);
 
   const reading = bid?.status === 'processing' && !bid.is_stale;
-  useTick(!!reading);
   useEffect(() => {
     if (!reading) return;
     const t = setInterval(load, 3000);
@@ -328,8 +327,8 @@ function ProcessLog({ bid }: { bid: Bid }) {
               <span style={{ minWidth: 0, wordBreak: 'break-word' }}>{e.msg}</span>
             </div>
           ))}
-          {bid.status === 'processing' && !bid.is_stale && (
-            <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 4, paddingLeft: 4 }}>… <ReadingLine s={bid as any} /></div>
+          {bid.status === 'processing' && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--hair)' }}><ReadingSteps b={bid} /></div>
           )}
         </div>
       )}

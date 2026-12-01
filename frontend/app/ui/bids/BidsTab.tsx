@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Button, Empty, useToast, thS, tdS } from '@/app/ui/components';
 import { apiErrorMessage } from '@/app/lib/api';
 import { bidApi, type Bid } from '@/app/lib/bidApi';
-import { ReadingLine, useTick } from '@/app/ui/pallet/ScanProgress';
+import { ReadingStatus } from './ReadingStatus';
 import { BidStatusBadge, CameraIcon, PlusIcon, fmt, panel } from './parts';
 
 /** Bid list + the screenshot drop zone (pick a file, drop one, or paste with Ctrl+V). */
@@ -25,7 +25,6 @@ export default function BidsTab() {
   useEffect(() => { load(); }, [load]);
 
   const reading = (items || []).some(b => b.status === 'processing' && !b.is_stale);
-  useTick(reading);
   useEffect(() => {
     if (!reading) return;
     const t = setInterval(load, 3000);
@@ -112,7 +111,7 @@ export default function BidsTab() {
                   <td style={{ ...tdS, fontSize: 13 }}>
                     {b.name || `Bid #${b.id}`}
                     {b.status === 'processing' && (
-                      <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 2 }}><ReadingLine s={b as any} /></div>
+                      <div style={{ marginTop: 4 }}><ReadingStatus b={b} /></div>
                     )}
                     {b.status === 'failed' && b.error && (
                       <div style={{ fontSize: 11.5, color: 'var(--err)', marginTop: 2, maxWidth: 420 }}>{b.error}</div>
