@@ -1,0 +1,120 @@
+'use client';
+/**
+ * Bids (chips sold to a buyer) and the chip stock they draw from. Kept out of api.ts on
+ * purpose (that file carries local-only code in the owner's checkout).
+ */
+import { getSession } from 'next-auth/react';
+import { apiGet, apiPost } from '@/app/lib/api';
+import type { ScanQueue } from '@/app/lib/checklistScanApi';
+
+const API = process.env.NEXT_PUBLIC_Django_API_URL || 'http://localhost:8000';
+
+export type BidStatus = 'processing' | 'ready' | 'failed' | 'reserved' | 'shipped' | 'discarded';
+export type BidMatch = 'exact' | 'alias' | 'prefix' | 'near' | 'none' | 'owner' | '';
+
+export interface BidAlloc { checklist_id: number; qty: number }
+
+export interface BidDraftLine {
+  uid: string;
+  line_number: number | null;
+  mpn_text: string;
+  qty: number | null;
+  manufacturer: string;
+  item_group: string;
+  description: string;
+  /** "part read as A / B" when two strips of the screenshot disagreed. */
+  conflict: string;
+  mpn_alternatives: string[];
+  part_key: string | null;
+  part: string;
+  match: BidMatch;
+  suggestions: { key: string; part: string }[];
+  alloc_mode: 'auto' | 'manual';
+  allocations: BidAlloc[];
+}
+
+export interface BidDraft { total: number | null; lines: BidDraftLine[] }
+
+export interface BidCheck {
+  errors: string[];
+  warnings: string[];
+  sum: number;
+  lines: Record<string, { errors: string[]; in_stock: number; allocated: number; yellow: boolean }>;
+}
+
+export interface Container {
+  checklist_id: number; barcode: string;
+  so_id: number; so_number: string;
+  pallet_id: number; pallet_seq: number; pallet_label: string;
+  qty: number; sold: number; shipped: number; available: number;
+}
+
+export interface PickRow {
+  line_number: number | null; mpn_text: string; part: string;
+  so_number: string; pallet_seq: number; pallet_label: string;
+  barcode: string; container_qty: number; take: number; left: number;
+}
+
+export interface Bid {
+  id: number; name: string; bid_date: string | null;
+  buyer: string; po_number: string; note: string;
+  status: BidStatus; is_stale: boolean;
+  image_url: string | null; error: string; attempts: number; model: string;
+  created_at: string; updated_at: string;
+  processing_started_at: string | null;
+  reserved_at: string | null; shipped_date: string | null;
+  line_count: number; total_qty: number;
+  queue?: ScanQueue | null;
+  // detail only
+  draft?: BidDraft | null;
+  check?: BidCheck | null;
+  containers?: Record<string, Container[]>;
+  parts?: { key: string; part: string; available: number }[];
+  pick_list?: PickRow[];
+  transcription?: unknown;
+}
+
+export interface StockPart {
+  key: string; part: string; manufacturer: string; item_group: string;
+  description: string; chip_type: string;
+  harvested: number; reserved: number; shipped: number; available: number; containers: number;
+  sos: { so_id: number; so_number: string; harvested: number; available: number; containers: number }[];
+}
+
+async function send<T>(method: string, path: string, body: FormData | object): Promise<T> {
+  const session = await getSession() as any;
+  const token = session?.accessToken;
+  const isForm = body instanceof FormData;
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  if (!isForm) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${API}/product${path}`, {
+    method, headers, body: isForm ? body : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => 'Unknown error');
+    throw new Error(`${method} ${path} failed (${res.status}): ${err}`);
+  }
+  return res.json();
+}
+
+export const bidApi = {
+  list: () => apiGet<Bid[]>('/bids/'),
+  get: (id: number) => apiGet<Bid>(`/bids/${id}/`),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('image', file);
+    return send<Bid>('POST', '/bids/', form);
+  },
+  createManual: (name?: string) => apiPost<Bid>('/bids/', name ? { name } : {}),
+  update: (id: number, d: Partial<Pick<Bid, 'name' | 'bid_date' | 'buyer' | 'po_number' | 'note'>>) =>
+    send<Bid>('PATCH', `/bids/${id}/`, d),
+  saveDraft: (id: number, draft: BidDraft) => apiPost<Bid>(`/bids/${id}/draft/`, { draft }),
+  confirm: (id: number, draft: BidDraft) => apiPost<Bid>(`/bids/${id}/confirm/`, { draft }),
+  unreserve: (id: number) => apiPost<Bid>(`/bids/${id}/unreserve/`, {}),
+  ship: (id: number, d: { shipped_date: string; buyer?: string; po_number?: string }) =>
+    apiPost<Bid>(`/bids/${id}/ship/`, d),
+  discard: (id: number) => apiPost<Bid>(`/bids/${id}/discard/`, {}),
+  retry: (id: number) => apiPost<Bid>(`/bids/${id}/retry/`, {}),
+  inventory: () => apiGet<StockPart[]>('/bids/inventory/'),
+  part: (key: string) => apiGet<{ part: string; containers: Container[] }>(`/bids/inventory/?part=${encodeURIComponent(key)}`),
+};

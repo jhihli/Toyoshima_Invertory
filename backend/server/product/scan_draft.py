@@ -34,7 +34,7 @@ import re
 from django.db import transaction
 
 from .models import (
-    Pallet, MPN, Chip, ChipBrand, PalletMPN, Checklist, PalletChipNG, ChecklistCorrection,
+    Pallet, MPN, Chip, ChipBrand, PalletMPN, Checklist, PalletChipNG, ChecklistCorrection, SoldStockError,
 )
 from .scan_match import (
     norm, fuzzy_key, mpn_key, same_part, similarity, capacity_class, decode_capacity, parse_weight,
@@ -685,7 +685,10 @@ def apply_draft(pallet, draft):
                 raise DraftError(f'Checklist #{i} changed after this draft was built; rebuild it.', 409)
             old_chip = row.chip
             row.brand, row.model, row.qty, row.chip = c['brand'], c['model'], c['qty'], c['chip']
-            row.save(update_fields=['brand', 'model', 'qty', 'chip'])
+            try:
+                row.save(update_fields=['brand', 'model', 'qty', 'chip'])
+            except SoldStockError as e:
+                raise DraftError(f'Checklist #{i}: {e}')
             if row.is_ng:
                 for ch in {old_chip, row.chip}:
                     PalletChipNG.recompute(pallet, ch)

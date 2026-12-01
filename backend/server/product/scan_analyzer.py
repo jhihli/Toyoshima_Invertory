@@ -107,7 +107,9 @@ def apply_result(payload):
     from .scan_worker import complete, fail
     parsed = parse_task_id(payload.get('task_id'))
     if not parsed:
-        return False
+        # Bid screenshots share this callback (task ids "bid-scan-<id>-a<n>").
+        from . import bid_scan
+        return bid_scan.apply_result(payload)
     scan_id, attempt = parsed
     scan = ChecklistScan.objects.select_related('so').filter(pk=scan_id).first()
     if scan is None or scan.status != 'processing' or scan.attempts != attempt:
@@ -169,9 +171,9 @@ def queue_snapshot():
     return snap
 
 
-def queue_info(scan, snap):
-    """What the review list shows for a scan being read: its place in the agent's line."""
-    item = snap.get(task_id(scan))
+def queue_info(scan, snap, tid=None):
+    """What the review list shows for a scan (or bid) being read: its place in the agent's line."""
+    item = snap.get(tid or task_id(scan))
     if not item:
         return None
     hints = snap.get(None) or {}

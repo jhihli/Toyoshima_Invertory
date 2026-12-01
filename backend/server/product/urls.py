@@ -1,7 +1,19 @@
 from django.urls import path
-from . import views, scan_views
+from . import views, scan_views, bid_views
 
 urlpatterns = [
+    # Bids (chips sold to a buyer) and the chip stock they draw from
+    path('bids/', bid_views.bid_list_create, name='bid-list'),
+    path('bids/inventory/', bid_views.bid_inventory, name='bid-inventory'),
+    path('bids/<int:pk>/', bid_views.bid_detail, name='bid-detail'),
+    path('bids/<int:pk>/draft/', bid_views.bid_draft, name='bid-draft'),
+    path('bids/<int:pk>/confirm/', bid_views.bid_confirm, name='bid-confirm'),
+    path('bids/<int:pk>/unreserve/', bid_views.bid_unreserve, name='bid-unreserve'),
+    path('bids/<int:pk>/ship/', bid_views.bid_ship, name='bid-ship'),
+    path('bids/<int:pk>/discard/', bid_views.bid_discard, name='bid-discard'),
+    path('bids/<int:pk>/retry/', bid_views.bid_retry, name='bid-retry'),
+    path('bids/<int:pk>/pick-list/', bid_views.bid_pick_list, name='bid-pick-list'),
+
     # Checklist photo scans (photo → draft → confirm)
     path('sos/<int:so_pk>/checklist-scans/', scan_views.scan_list_create, name='checklist-scan-list'),
     path('checklist-scans/analyzer-callback/', scan_views.analyzer_callback, name='checklist-scan-analyzer-callback'),

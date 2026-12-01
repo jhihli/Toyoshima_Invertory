@@ -12,6 +12,8 @@ interface NavItem {
   href: string;
   icon: React.FC<{ size?: number }>;
   disabled?: boolean;
+  /** Only these roles see the item (the API refuses the others anyway). */
+  roles?: string[];
 }
 
 const IconDashboard: React.FC<{ size?: number }> = ({ size = 15 }) => (
@@ -57,6 +59,14 @@ const IconMPN: React.FC<{ size?: number }> = ({ size = 15 }) => (
   </svg>
 );
 
+const IconBid: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+    <line x1="7" y1="7" x2="7.01" y2="7" />
+  </svg>
+);
+
 const IconPanelLeft: React.FC<{ size?: number }> = ({ size = 16 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -87,6 +97,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'sales-orders', label: 'Sales Orders', href: '/sales-orders',  icon: IconSO },
   { key: 'vendors',      label: 'Vendors',      href: '/vendors',       icon: IconVendor },
   { key: 'sos',          label: 'MSFT Order',   href: '/sos',           icon: IconSO },
+  { key: 'bids',         label: 'Bids / 库存',   href: '/bids',          icon: IconBid, roles: ['admin', 'manager'] },
   { key: 'mpns',         label: 'MPN',          href: '/mpns',          icon: IconMPN },
   { key: 'chipbrands',   label: 'Chip Brands',  href: '/chipbrands',    icon: IconChip },
 ];
@@ -171,7 +182,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, isMobileOpen = fals
 
       {/* Nav items */}
       <nav style={{ padding: '0 10px', display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {NAV_ITEMS.map(item => {
+        {NAV_ITEMS.filter(item => !item.roles || item.roles.includes(session?.user?.role ?? '')).map(item => {
           const active = isActive(item);
           const Icon = item.icon;
           const showLabel = mobileMode || !collapsed;
@@ -282,6 +293,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'vendors': 'Vendors',
   'chipbrands': 'Chip Brands',
   'mpns': 'MPN',
+  'bids': 'Bids / 库存',
   'boards': 'Boards',
   'pallets': 'Pallets',
   'checklist': 'Checklist',

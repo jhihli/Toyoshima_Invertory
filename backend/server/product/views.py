@@ -33,7 +33,7 @@ class IsAdminOrManager(BasePermission):
         return bool(user and user.is_authenticated and getattr(user, 'is_admin_or_manager', False))
 from .models import (
     Vendor, SO, SOPhoto, Pallet, PalletPhoto, ChipBrand, Chip, MPN,
-    MPNReportConfig, MPNReportEmail, PalletChipContainer, Box, Checklist, PalletMPN, PalletChipNG,
+    MPNReportConfig, MPNReportEmail, PalletChipContainer, Box, Checklist, PalletMPN, PalletChipNG, SoldStockError,
 )
 from .serializer import (
     VendorSerializer, SOSerializer, SODetailSerializer,
@@ -264,7 +264,11 @@ def so_detail(request, pk):
             serializer.save()
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    so.delete()
+    try:
+        so.delete()
+    except ProtectedError:
+        return Response({'error': 'Chips of this order are in a bid; release or discard the bid first.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -381,7 +385,11 @@ def pallet_detail(request, so_pk, pk):
             serializer.save()
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-    pallet.delete()
+    try:
+        pallet.delete()
+    except ProtectedError:
+        return Response({'error': 'Chips of this pallet are in a bid; release the bid first.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -576,7 +584,10 @@ def checklist_detail(request, pallet_pk, pk):
         old_chip = row.chip
         serializer = ChecklistSerializer(row, data=request.data, partial=True)
         if serializer.is_valid():
-            serializer.save()
+            try:
+                serializer.save()
+            except SoldStockError as e:
+                return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
             # NG lives on the checklist line now: keep the pallet's per-chip NG cache in step,
             # for the line's chip before and after the edit (its qty, is_ng, or the chip itself
             # may have changed).
@@ -585,7 +596,11 @@ def checklist_detail(request, pallet_pk, pk):
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     pallet, chip = row.pallet, row.chip
-    row.delete()
+    try:
+        row.delete()
+    except ProtectedError:
+        return Response({'error': f'{row.sold_qty()} chips of {row.barcode} are in a bid; it cannot be deleted.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     PalletChipNG.recompute(pallet, chip)
     return Response(status=status.HTTP_204_NO_CONTENT)
 

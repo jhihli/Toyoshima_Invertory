@@ -16,7 +16,7 @@ They communicate via JWT-authenticated REST calls. The frontend is **not** Djang
 | App | Purpose |
 |-----|---------|
 | `account` | CustomUser (AbstractUser + `role`), JWT auth, user registration |
-| `product` | All business models: Vendor, SO, Pallet, PalletMPN, MPN, Chip, ChipBrand, Box, Checklist, SOPhoto, ChecklistScan, ChecklistCorrection |
+| `product` | All business models: Vendor, SO, Pallet, PalletMPN, MPN, Chip, ChipBrand, Box, Checklist, SOPhoto, ChecklistScan, ChecklistCorrection, Bid, BidLine, BidAllocation, BidPartAlias |
 
 ### Key URL prefixes
 
@@ -37,6 +37,7 @@ They communicate via JWT-authenticated REST calls. The frontend is **not** Djang
 | `/sos/[id]/` | MSFT order detail — Pallets & Boards tabs (`?tab=boards&pallet=<id>` deep-links) |
 | `/vendors/` | Vendor management |
 | `/chipbrands/` | Chip brand management |
+| `/bids/` | Bids / 库存 — buyer bids (`/bids/[id]`) and chip stock (`?tab=inventory`), admin/manager |
 | `/login/` | Authentication |
 
 ---
@@ -225,6 +226,7 @@ Vendor → SO → Pallet → PalletMPN → MPN → Chip → ChipBrand
               Pallet → Box
          SO → SOPhoto
          SO → ChecklistScan → Pallet (nullable until identified)
+Bid → BidLine → BidAllocation → Checklist (PROTECT)
 ```
 
 Key field notes:
@@ -339,6 +341,23 @@ Checklist until they confirm the review screen.
 - Eval: `manage.py eval_checklist_scans --dir "<repo>/asset/checklist screenshot"
   [--context-file prod_context.json]` scores the 4 samples per field (free on ollama; with the
   anthropic backend it is billed and needs `--yes`).
+
+### Bids and chip stock (Bids / 库存)
+
+Spec: `docs/superpowers/specs/2026-12-01-bid-inventory-design.md`. MSFT sells harvested chips in
+monthly bids, each only part of the stock. A screenshot of Paul's e-mail table is read by the
+office image-analyzer (profile `bid-table`, task `bid-scan-<id>-a<n>`, same callback as checklist
+scans; crops/prompt in both `product/bid_reader.py` and the agent's `profiles.py`), reviewed, and
+**confirmed — stock is taken at once, no PO needed**. Release gives it back; Shipped is final.
+
+- Stock is never stored: `product/bids.py` — a container is a Checklist line with a chip, not NG,
+  qty > 0; available = qty − Σ BidAllocation. Parts group on `fuzzy_key(chip_mpn)` across boards.
+  FIFO = SO inbound date, SO, pallet seq, line. `bids.normalize()` derives a draft (matching,
+  allocation), `bids.confirm()` is the single writer (row locks, 409 when stock moved).
+- A checklist line with allocations can't drop below them, go NG, change part or be deleted
+  (`Checklist.save()` → `SoldStockError`; BidAllocation PROTECT also blocks pallet/SO delete).
+- The per-SO MSFT export is unchanged; what is still for sale is exported from the inventory tab
+  (Bid_Template_Chip format, Quantity = available).
 
 ### Pallet mode rules for seed data / tests
 

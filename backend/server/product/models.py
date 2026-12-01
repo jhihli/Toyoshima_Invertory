@@ -5,6 +5,10 @@ from django.db.models import Sum
 from django.utils import timezone
 
 
+class SoldStockError(Exception):
+    """A change would undo chips already allocated to a bid (Checklist.check_sold_stock)."""
+
+
 class Vendor(models.Model):
     WEIGHT_RULE_CHOICES = [
         ('per_pallet', 'Per Pallet'),
@@ -350,6 +354,35 @@ class Checklist(models.Model):
 
     def __str__(self):
         return self.barcode
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            self.check_sold_stock()
+        super().save(*args, **kwargs)
+
+    def sold_qty(self):
+        """Chips of this line taken by reserved / shipped bids."""
+        if not self.pk:
+            return 0
+        return self.bid_allocations.aggregate(s=Sum('qty'))['s'] or 0
+
+    def check_sold_stock(self):
+        """Raise SoldStockError when the line's new state would undo a bid's allocation:
+        flagged NG, switched to another part, or qty below what bids took from it."""
+        sold = self.sold_qty()
+        if not sold:
+            return
+        from .scan_match import fuzzy_key
+        old = Checklist.objects.select_related('chip').get(pk=self.pk)
+        old_key = fuzzy_key(old.chip.chip_mpn) if old.chip_id else ''
+        new_key = fuzzy_key(self.chip.chip_mpn) if self.chip_id else ''
+        where = f'{sold} chips of {self.barcode} are already in a bid'
+        if self.is_ng:
+            raise SoldStockError(f'{where}; it cannot be marked NG.')
+        if new_key != old_key:
+            raise SoldStockError(f'{where}; its chip cannot be changed.')
+        if (self.qty or 0) < sold:
+            raise SoldStockError(f'{where}; its qty cannot go below {sold}.')
 
     @staticmethod
     def compose_barcode(pallet, seq):
@@ -744,6 +777,114 @@ class ChecklistCorrection(models.Model):
             obj.raw_text = raw.strip()[:200]
             obj.save()
         return obj
+
+
+class Bid(models.Model):
+    """One buyer bid: harvested chips MSFT sold (Paul's "chips sold in the <month> bid" e-mail).
+
+    Flow: a screenshot of the e-mail's table is read by the office image-analyzer
+    (`processing`) into a raw `transcription`; the server builds a `draft` — each line matched
+    to one of our parts with a first-in-first-out choice of checklist containers to take it
+    from (`ready`). The owner reviews and confirms: BidLine / BidAllocation rows are written
+    and the chips leave the available stock at once (`reserved`), no PO needed. `shipped` is
+    recorded when the buyer picks up. Unreserving deletes the allocations (stock comes back)
+    and returns the bid to `ready`. A bid can also be started by hand (no image).
+
+    Stock is never stored: a checklist line's available qty is its qty minus its allocations
+    (product.bids). Spec: docs/superpowers/specs/2026-12-01-bid-inventory-design.md.
+    """
+    STATUS_CHOICES = [
+        ('processing', 'Reading'),
+        ('ready', 'To review'),
+        ('failed', 'Failed'),
+        ('reserved', 'Reserved'),
+        ('shipped', 'Shipped'),
+        ('discarded', 'Discarded'),
+    ]
+    STALE_AFTER = timedelta(minutes=35)        # same as ChecklistScan (the analyzer's queue limit)
+
+    name = models.CharField(max_length=200, blank=True)
+    bid_date = models.DateField(null=True, blank=True)
+    buyer = models.CharField(max_length=200, blank=True)
+    po_number = models.CharField(max_length=100, blank=True)
+    note = models.TextField(blank=True)
+    image = models.ImageField(upload_to='bid_scans/%Y/%m/', blank=True, null=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='processing', db_index=True)
+    transcription = models.JSONField(null=True, blank=True, help_text="The model's raw reading.")
+    draft = models.JSONField(null=True, blank=True, help_text='Lines + allocations under review.')
+    error = models.TextField(blank=True)
+    model = models.CharField(max_length=64, blank=True)
+    attempts = models.IntegerField(default=0)
+    processing_started_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey('account.CustomUser', on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    reserved_at = models.DateTimeField(null=True, blank=True)
+    shipped_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'bid'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"Bid {self.id} {self.name} ({self.status})"
+
+    @property
+    def is_stale(self):
+        return (self.status == 'processing' and self.processing_started_at is not None
+                and timezone.now() - self.processing_started_at > self.STALE_AFTER)
+
+
+class BidLine(models.Model):
+    """One confirmed line of a bid, as the buyer wrote it, and the part it was matched to.
+    `part_key` is scan_match.fuzzy_key of our Chip.chip_mpn (stock is grouped on it)."""
+    bid = models.ForeignKey(Bid, on_delete=models.CASCADE, related_name='lines')
+    line_number = models.IntegerField(null=True, blank=True)
+    mpn_text = models.CharField(max_length=200)
+    description = models.CharField(max_length=500, blank=True)
+    manufacturer = models.CharField(max_length=100, blank=True)
+    item_group = models.CharField(max_length=100, blank=True)
+    qty = models.PositiveIntegerField()
+    part_key = models.CharField(max_length=100, db_index=True)
+    part = models.CharField(max_length=100, help_text='Our chip part number it was matched to.')
+
+    class Meta:
+        db_table = 'bid_line'
+        ordering = ['bid', 'line_number', 'id']
+
+    def __str__(self):
+        return f"{self.bid_id} · {self.line_number} {self.mpn_text} ×{self.qty}"
+
+
+class BidAllocation(models.Model):
+    """Chips a bid line takes from one checklist container (a Checklist line). The checklist
+    line can't be deleted, made NG, switched to another part, or lowered below what is
+    allocated from it while this exists (Checklist.save, PROTECT)."""
+    line = models.ForeignKey(BidLine, on_delete=models.CASCADE, related_name='allocations')
+    checklist = models.ForeignKey('Checklist', on_delete=models.PROTECT, related_name='bid_allocations')
+    qty = models.PositiveIntegerField()
+
+    class Meta:
+        db_table = 'bid_allocation'
+        unique_together = [('line', 'checklist')]
+        ordering = ['line', 'id']
+
+
+class BidPartAlias(models.Model):
+    """The buyer's spelling of a part → ours, learned when the owner picks the match by hand
+    (e.g. a part number the e-mail writes with a suffix we don't use)."""
+    text_key = models.CharField(max_length=100, unique=True, help_text='fuzzy_key of the buyer text')
+    text = models.CharField(max_length=200)
+    part_key = models.CharField(max_length=100)
+    part = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'bid_part_alias'
+
+    def __str__(self):
+        return f"{self.text} → {self.part}"
 
 
 class MPNReportConfig(models.Model):
