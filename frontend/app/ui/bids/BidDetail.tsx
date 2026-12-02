@@ -136,7 +136,7 @@ export default function BidDetail({ id }: { id: number }) {
         <Button icon={<DownloadIcon />} disabled={!canConfirm || !(bid.draft_pick_list || []).length}
           title={canConfirm ? 'For the floor to prepare the chips — nothing is taken from stock until you confirm'
             : 'Fix the problems listed above the lines first'}
-          onClick={() => exportPickList(bid, bid.draft_pick_list || [], { draft: true }).catch(() => toast('Export failed'))}>
+          onClick={() => exportPickList(bid, bid.draft_pick_list || [], { draft: true }).catch(e => { console.error('export failed', e); toast('Export failed'); })}>
           草稿拣货单 / Draft pick list
         </Button>
       )}
@@ -150,10 +150,10 @@ export default function BidDetail({ id }: { id: number }) {
         <>
           <Button icon={<DownloadIcon />} disabled={!bid.snapshot}
             title={bid.snapshot ? 'Every part: before / removed by this bid / after' : 'No snapshot for this bid'}
-            onClick={() => exportBidSummary(bid).catch(() => toast('Export failed'))}>
+            onClick={() => exportBidSummary(bid).catch(e => { console.error('export failed', e); toast('Export failed'); })}>
             汇总表 / Summary
           </Button>
-          <Button icon={<DownloadIcon />} onClick={() => exportPickList(bid, bid.pick_list || []).catch(() => toast('Export failed'))}>
+          <Button icon={<DownloadIcon />} onClick={() => exportPickList(bid, bid.pick_list || []).catch(e => { console.error('export failed', e); toast('Export failed'); })}>
             拣货单 / Pick list
           </Button>
         </>

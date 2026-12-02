@@ -6,6 +6,8 @@
  *  - a bid's pick list for the floor (which container, how many to take, how many stay).
  */
 import type ExcelJS from 'exceljs';
+// Static import: a dynamic import('file-saver') has no named saveAs in the production build.
+import { saveAs } from 'file-saver';
 import { CIRCULAR_CENTER, HARVEST_STATE } from '@/app/lib/chipSlots';
 import type { Bid, PickRow, StockPart } from '@/app/lib/bidApi';
 
@@ -16,7 +18,6 @@ const titleWords = (s: string) => s.toLowerCase().replace(/\b\w/g, ch => ch.toUp
 const today = () => new Date().toISOString().slice(0, 10);
 
 async function save(workbook: ExcelJS.Workbook, name: string) {
-  const { saveAs } = await import('file-saver');
   const buf = await workbook.xlsx.writeBuffer();
   saveAs(new Blob([buf], { type: 'application/octet-stream' }), name);
 }

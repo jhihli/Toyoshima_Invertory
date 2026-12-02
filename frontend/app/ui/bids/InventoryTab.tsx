@@ -62,7 +62,7 @@ export default function InventoryTab() {
         </label>
         <div style={{ flex: 1 }} />
         <Button size="sm" icon={<DownloadIcon />} disabled={!parts?.some(p => p.available > 0)}
-          onClick={() => parts && exportRemainingStock(parts).catch(() => toastRef.current('Export failed'))}
+          onClick={() => parts && exportRemainingStock(parts).catch(e => { console.error('export failed', e); toastRef.current('Export failed'); })}
           title="Bid_Template_Chip format, Quantity = chips still for sale (plus a per-SO sheet)">
           导出剩余库存 / Export remaining
         </Button>
