@@ -115,18 +115,113 @@ export async function exportBidSummary(bid: Bid) {
   await save(workbook, `Bid-summary-${name.replace(/[^\w-]+/g, '_')}.xlsx`);
 }
 
-export async function exportPickList(bid: Bid, rows: PickRow[]) {
+/** The floor's pick list. `draft`: printed before the bid is confirmed (prepare the chips while
+ *  waiting for the PO) — nothing is taken from stock yet, and the sheet says so. */
+/** "#1, 2, 13–24" — pallet numbers with runs collapsed. */
+function palletRuns(seqs: number[]) {
+  const out: string[] = [];
+  for (let k = 0; k < seqs.length; k++) {
+    let e = k;
+    while (e + 1 < seqs.length && seqs[e + 1] === seqs[e] + 1) e++;
+    out.push(e - k >= 2 ? `${seqs[k]}–${seqs[e]}` : seqs.slice(k, e + 1).join(', '));
+    k = e;
+  }
+  return '#' + out.join(', ');
+}
+
+/** One or two pallets: with their LP numbers; more: numbers only (page 2 has the LPs). */
+const palletText = (ps: { seq: number; label: string }[]) =>
+  ps.length <= 2 ? ps.map(p => `#${p.seq} ${p.label}`).join(', ') : palletRuns(ps.map(p => p.seq));
+
+function printable(ws: ExcelJS.Worksheet, headerRow: number) {
+  ws.pageSetup = {
+    ...ws.pageSetup, orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+    printTitlesRow: `${headerRow}:${headerRow}`,
+    margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 },
+  };
+  ws.views = [{ state: 'frozen', ySplit: headerRow }];
+}
+
+/** The floor's pick list, two sheets:
+ *   1. Bid 清单 — the buyer's lines (as on the screenshot): which SO and pallets to take each from,
+ *      and that SO's / the part's stock before → after;
+ *   2. 拣货明细 — container by container, in floor order, with our part number (the labels).
+ *  `draft`: printed before the bid is confirmed — nothing is taken from stock yet, and it says so.
+ *  Confirmed bids use the stock frozen at confirm, so the numbers never change. */
+export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: boolean } = {}) {
   const ExcelJSMod = (await import('exceljs')).default;
   const workbook = new ExcelJSMod.Workbook();
-  const ws = workbook.addWorksheet('Pick list');
-  ws.columns = [{ width: 12 }, { width: 18 }, { width: 18 }, { width: 34 }, { width: 18 }, { width: 10 }, { width: 10 }, { width: 8 }];
-  ws.addRow([`${bid.name || `Bid ${bid.id}`}${bid.po_number ? ` · PO ${bid.po_number}` : ''}${bid.buyer ? ` · ${bid.buyer}` : ''}`]).font = { bold: true, size: 13 };
-  ws.addRow([]);
-  styleHdr(ws.addRow(['SO No.', 'Pallet', 'Part', 'Container barcode', 'Buyer MPN', 'Take', 'Stays', 'Done']));
-  for (const r of rows) {
-    ws.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text, r.take, r.left, '☐']);
+  const name = bid.name || `Bid ${bid.id}`;
+  const meta = [
+    bid.bid_date && `Bid date ${bid.bid_date}`, bid.buyer && `Buyer ${bid.buyer}`, bid.po_number && `PO ${bid.po_number}`,
+    !opts.draft && bid.reserved_at && `Confirmed ${bid.reserved_at.slice(0, 10)}`,
+  ].filter(Boolean).join('   ·   ');
+  const head = (ws: ExcelJS.Worksheet, title: string, width: number) => {
+    ws.addRow([`${opts.draft ? '草稿 DRAFT · ' : ''}${name} — ${title}`]).font = { bold: true, size: 13 };
+    if (opts.draft) {
+      const note = ws.addRow([`草稿：尚未扣库存（${today()} 导出）。收到 PO 并在系统按"确认扣库存"后才真正扣掉，扣之后的数量也要到那时才成立。`]);
+      note.font = { bold: true, color: { argb: 'FFA8402B' } };
+      for (let c = 1; c <= width; c++) note.getCell(c).fill = SOLD_FILL;
+    }
+    if (meta) ws.addRow([meta]).font = { color: { argb: 'FF6B6760' } };
+    ws.addRow([]);
+  };
+
+  // ── 1. Bid 清单: the buyer's lines → which SO
+  const ws = workbook.addWorksheet('Bid 清单');
+  ws.columns = [{ width: 22 }, { width: 16 }, { width: 16 }, { width: 34 }, { width: 10 }, { width: 13 }, { width: 13 }, { width: 13 }, { width: 13 }];
+  head(ws, '拣货单 Pick list', 9);
+  const hdr = ws.addRow(['MPN', 'Manufacturer', '去哪张 SO 取', '托盘 Pallets', '本次取', '该 SO 扣之前', '该 SO 扣之后', '总库存 扣之前', '总库存 扣之后']);
+  styleHdr(hdr);
+  hdr.alignment = { wrapText: true, vertical: 'middle' };
+  const headerRow = hdr.number;
+  const num = (v: number | null) => (v == null ? '' : v);
+  let grand = 0;
+  for (const l of bid.sheet || []) {
+    const groups = l.groups.length ? l.groups : [{ so_number: '—', take: 0, pallets: [], so_before: null, so_after: null }];
+    groups.forEach((g, k) => {
+      const row = ws.addRow([
+        k === 0 ? l.mpn_text : '', k === 0 ? titleWords(l.manufacturer || '') : '',
+        g.so_number, palletText(g.pallets), g.take, num(g.so_before), num(g.so_after),
+        k === 0 ? num(l.total_before) : '', k === 0 ? num(l.total_after) : '',
+      ]);
+      [5, 6, 7, 8, 9].forEach(c => { row.getCell(c).numFmt = NUM; });
+      row.getCell(5).font = { bold: true };
+      row.getCell(4).alignment = { wrapText: true, vertical: 'top' };
+      if (l.yellow) row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
+    });
+    if (groups.length > 1) {
+      const sub = ws.addRow(['', '', '小计 Subtotal', '', l.take, '', '', '', '']);
+      sub.font = { bold: true, color: { argb: 'FF3D3B37' } };
+      sub.getCell(5).numFmt = NUM;
+      sub.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0EDE8' } }; });
+    }
+    grand += l.take;
   }
-  const total = ws.addRow(['', '', '', '', 'Total', rows.reduce((s, r) => s + r.take, 0), '', '']);
-  total.font = { bold: true };
-  await save(workbook, `Pick-list-${(bid.name || `bid-${bid.id}`).replace(/[^\w-]+/g, '_')}.xlsx`);
+  const tot = ws.addRow(['Total', '', '', '', grand, '', '', '', '']);
+  tot.font = { bold: true };
+  tot.getCell(5).numFmt = NUM;
+  if ((bid.sheet || []).some(l => l.yellow)) {
+    ws.addRow([]);
+    ws.addRow(['黄色：截图的料号和我们的料号不完全一样，请核对（第 2 页"我们的料号"就是盘上标签印的料号）。']).font = { italic: true, color: { argb: 'FF7A4F0D' } };
+  }
+  printable(ws, headerRow);
+
+  // ── 2. 拣货明细: container by container
+  const d = workbook.addWorksheet('拣货明细');
+  d.columns = [{ width: 18 }, { width: 20 }, { width: 18 }, { width: 36 }, { width: 22 }, { width: 10 }, { width: 10 }, { width: 8 }];
+  head(d, '拣货明细 Containers', 8);
+  const dh = d.addRow(['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '取 Take', '剩 Stays', '✓']);
+  styleHdr(dh);
+  for (const r of rows) {
+    const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text, r.take, r.left, '☐']);
+    row.getCell(6).numFmt = NUM;
+    row.getCell(7).numFmt = NUM;
+  }
+  const dt = d.addRow(['', '', '', '', 'Total', rows.reduce((t, r) => t + r.take, 0), '', '']);
+  dt.font = { bold: true };
+  dt.getCell(6).numFmt = NUM;
+  printable(d, dh.number);
+
+  await save(workbook, `${opts.draft ? 'DRAFT-' : ''}Pick-list-${name.replace(/[^\w-]+/g, '_')}.xlsx`);
 }

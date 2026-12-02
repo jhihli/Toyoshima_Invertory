@@ -133,6 +133,14 @@ export default function BidDetail({ id }: { id: number }) {
   const actions = (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: isMobile ? 'flex-start' : 'flex-end' }}>
       {bid.status === 'ready' && (
+        <Button icon={<DownloadIcon />} disabled={!canConfirm || !(bid.draft_pick_list || []).length}
+          title={canConfirm ? 'For the floor to prepare the chips — nothing is taken from stock until you confirm'
+            : 'Fix the problems listed above the lines first'}
+          onClick={() => exportPickList(bid, bid.draft_pick_list || [], { draft: true }).catch(() => toast('Export failed'))}>
+          草稿拣货单 / Draft pick list
+        </Button>
+      )}
+      {bid.status === 'ready' && (
         <Button variant="primary" disabled={!canConfirm} onClick={confirm}
           title={canConfirm ? undefined : 'Fix the problems listed above the lines first'}>
           确认扣库存 / Confirm

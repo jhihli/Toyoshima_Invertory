@@ -110,6 +110,8 @@ def _full(request, b, draft=None):
         out['containers'] = bids.containers_for(d, parts)
         out['parts'] = [{'key': p['key'], 'part': p['part'],
                          'available': sum(c['available'] for c in p['containers'])} for p in parts.values()]
+        out['draft_pick_list'] = bids.draft_pick_list(d)
+        out['sheet'] = bids.draft_sheet(d, parts)
     else:
         out['draft'] = b.draft
         out['check'] = None
@@ -118,6 +120,7 @@ def _full(request, b, draft=None):
     if b.status in ('reserved', 'shipped'):
         out['pick_list'] = bids.pick_list(b)
         out['snapshot'] = b.snapshot
+        out['sheet'] = bids.bid_sheet(b)
     return out
 
 

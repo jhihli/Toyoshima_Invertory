@@ -149,6 +149,33 @@ class StockTests(StockFixture):
         self.assertEqual(d['lines'][0]['allocations'], [{'checklist_id': old, 'qty': 300},
                                                         {'checklist_id': new, 'qty': 50}])
 
+    def test_draft_pick_list_reserves_nothing(self):
+        d = self.draft((1, 'SLKM8', 350), (2, 'EP4CE15F23C9LN', 60))
+        rows = bids.draft_pick_list(d)
+        self.assertEqual([(r['so_number'], r['part'], r['take'], r['left']) for r in rows], [
+            ('S05-000617', 'SLKM8', 300, 0), ('S05-000617', 'EP4CE1SF23C9LN', 60, 40),
+            ('S06-000954', 'SLKM8', 50, 350)])
+        self.assertEqual(BidAllocation.objects.count(), 0)
+        self.assertEqual({r['part']: r['available'] for r in bids.summary()}['SLKM8'], 700)
+
+    def test_sheet_says_which_so_and_before_after(self):
+        d = self.draft((1, 'SLKM8', 350), (2, 'NT5CB64M16FP-DH', 10))
+        sheet = bids.draft_sheet(d, bids.stock())
+        slkm8, nanya = sheet
+        self.assertEqual([(g['so_number'], g['take'], g['so_before'], g['so_after']) for g in slkm8['groups']],
+                         [('S05-000617', 300, 300, 0), ('S06-000954', 50, 400, 350)])
+        self.assertEqual(slkm8['groups'][0]['pallets'], [{'seq': 1, 'label': self.p_old.licence_number}])
+        self.assertEqual((slkm8['take'], slkm8['total_before'], slkm8['total_after']), (350, 700, 350))
+        self.assertTrue(nanya['yellow'])
+        # Confirmed: the same numbers, frozen — a later bid doesn't change them.
+        b = self.make_bid(d)
+        bids.confirm(b, d)
+        later = self.make_bid(self.draft((1, 'SLKM8', 100)))
+        bids.confirm(later, later.draft)
+        b.refresh_from_db()
+        self.assertEqual(bids.bid_sheet(b)[0]['groups'], slkm8['groups'])
+        self.assertEqual(bids.bid_sheet(b)[0]['total_after'], 350)
+
     def test_drafts_saved_before_pins_still_load(self):
         old = self.c['old_slkm8'].id
         d = bids.normalize({'lines': [{'mpn_text': 'SLKM8', 'qty': 20, 'alloc_mode': 'manual',

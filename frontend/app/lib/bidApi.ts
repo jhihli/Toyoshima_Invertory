@@ -64,6 +64,19 @@ export interface PickRow {
   barcode: string; container_qty: number; take: number; left: number;
 }
 
+/** Page 1 of the pick list: one buyer line, split by the SO(s) it is taken from. */
+export interface SheetLine {
+  mpn_text: string; manufacturer: string; part: string; qty: number | null; take: number;
+  /** The part only nearly matched the buyer's text (check it). */
+  yellow: boolean;
+  groups: {
+    so_number: string; take: number;
+    pallets: { seq: number; label: string }[];
+    so_before: number | null; so_after: number | null;
+  }[];
+  total_before: number | null; total_after: number | null;
+}
+
 export interface SnapshotRow {
   key: string; part: string; manufacturer: string; item_group: string; description: string;
   before: number; removed: number; after: number;
@@ -91,6 +104,10 @@ export interface Bid {
   containers?: Record<string, Container[]>;
   parts?: { key: string; part: string; available: number }[];
   pick_list?: PickRow[];
+  /** While under review: what the current draft would take (nothing reserved yet). */
+  draft_pick_list?: PickRow[];
+  /** Page 1 data: per buyer line, which SO / pallets, before → after (draft: live; confirmed: snapshot). */
+  sheet?: SheetLine[];
   snapshot?: BidSnapshot | null;
   transcription?: unknown;
 }

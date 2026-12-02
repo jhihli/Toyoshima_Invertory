@@ -461,3 +461,89 @@ def pick_list(bid):
                      '_order': (p.so.inbound_date, p.so_id, p.pallet_seq, c.id)})
     rows.sort(key=lambda r: r.pop('_order'))
     return rows
+
+
+def _sheet_lines(lines, conts, so_before, total_before):
+    """Shared by draft_sheet / bid_sheet. conts: checklist_id → (so_number, pallet_seq, pallet_label)."""
+    out = []
+    for l in lines:
+        groups = OrderedDict()
+        for a in l.get('allocations') or []:
+            c = conts.get(a['checklist_id'])
+            if c is None:
+                continue
+            so, seq, label = c
+            g = groups.setdefault(so, {'so_number': so, 'pallets': {}, 'take': 0})
+            g['pallets'][seq] = label
+            g['take'] += a['qty']
+        key = l.get('part_key')
+        gs = []
+        for g in groups.values():
+            before = so_before.get((key, g['so_number']))
+            gs.append({'so_number': g['so_number'], 'take': g['take'],
+                       'pallets': [{'seq': s, 'label': g['pallets'][s]} for s in sorted(g['pallets'])],
+                       'so_before': before, 'so_after': None if before is None else before - g['take']})
+        take = sum(g['take'] for g in gs)
+        tb = total_before.get(key)
+        out.append({'mpn_text': l.get('mpn_text', ''), 'manufacturer': l.get('manufacturer', ''),
+                    'part': l.get('part', ''), 'qty': l.get('qty'), 'take': take,
+                    'yellow': l.get('match') in ('prefix', 'near') or bool(l.get('conflict')),
+                    'groups': gs, 'total_before': tb, 'total_after': None if tb is None else tb - take})
+    return out
+
+
+def draft_sheet(draft, parts):
+    """Per buyer line: which SO (and pallets) the current draft takes it from, with that SO's and
+    the whole part's stock before / after — page 1 of the draft pick list. Nothing reserved."""
+    conts, so_before, total_before = {}, Counter(), Counter()
+    for p in parts.values():
+        for c in p['containers']:
+            conts[c['checklist_id']] = (c['so_number'], c['pallet_seq'], c['pallet_label'])
+            so_before[(p['key'], c['so_number'])] += c['available']
+            total_before[p['key']] += c['available']
+    return _sheet_lines(draft.get('lines') or [], conts, so_before, total_before)
+
+
+def bid_sheet(bid):
+    """The same for a reserved / shipped bid: allocations as confirmed, before / after from the
+    snapshot frozen at confirm (so it never changes when later bids take more)."""
+    lines = (bid.draft or {}).get('lines') or []
+    ids = {a['checklist_id'] for l in lines for a in l.get('allocations') or []}
+    conts = {c.id: (c.pallet.so.so_number, c.pallet.pallet_seq,
+                    c.pallet.licence_number or f'Pallet #{c.pallet.pallet_seq}')
+             for c in Checklist.objects.filter(pk__in=ids).select_related('pallet__so')}
+    so_before, total_before = {}, {}
+    for p in (bid.snapshot or {}).get('parts') or []:
+        total_before[p['key']] = p['before']
+        for s in p.get('sos') or []:
+            so_before[(p['key'], s['so_number'])] = s['before']
+    return _sheet_lines(lines, conts, so_before, total_before)
+
+
+def draft_pick_list(draft):
+    """The same rows for a bid still under review, from its draft allocations — for preparing
+    the chips before the PO arrives. Nothing is reserved: `left` is what would stay if it were
+    confirmed now."""
+    takes = [(l, a) for l in draft.get('lines') or [] for a in l.get('allocations') or []]
+    if not takes:
+        return []
+    ids = {a['checklist_id'] for _, a in takes}
+    conts = {c.id: c for c in (Checklist.objects.filter(pk__in=ids).select_related('pallet__so')
+                                .annotate(sold=Coalesce(Sum('bid_allocations__qty'), 0)))}
+    taken = Counter()
+    for _, a in takes:
+        taken[a['checklist_id']] += a['qty']
+    rows = []
+    for l, a in takes:
+        c = conts.get(a['checklist_id'])
+        if c is None:
+            continue
+        p = c.pallet
+        rows.append({'line_number': l.get('line_number'), 'mpn_text': l.get('mpn_text', ''), 'part': l.get('part', ''),
+                     'so_number': p.so.so_number, 'pallet_seq': p.pallet_seq,
+                     'pallet_label': p.licence_number or f'Pallet #{p.pallet_seq}',
+                     'barcode': c.barcode, 'container_qty': c.qty, 'take': a['qty'],
+                     'left': max(0, c.qty - c.sold - taken[c.id]),
+                     '_order': (p.so.inbound_date, p.so_id, p.pallet_seq, c.id)})
+    rows.sort(key=lambda r: r.pop('_order'))
+    return rows
