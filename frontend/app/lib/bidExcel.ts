@@ -118,21 +118,10 @@ export async function exportBidSummary(bid: Bid) {
 
 /** The floor's pick list. `draft`: printed before the bid is confirmed (prepare the chips while
  *  waiting for the PO) — nothing is taken from stock yet, and the sheet says so. */
-/** "#1, 2, 13–24" — pallet numbers with runs collapsed. */
-function palletRuns(seqs: number[]) {
-  const out: string[] = [];
-  for (let k = 0; k < seqs.length; k++) {
-    let e = k;
-    while (e + 1 < seqs.length && seqs[e + 1] === seqs[e] + 1) e++;
-    out.push(e - k >= 2 ? `${seqs[k]}–${seqs[e]}` : seqs.slice(k, e + 1).join(', '));
-    k = e;
-  }
-  return '#' + out.join(', ');
-}
-
-/** One or two pallets: with their LP numbers; more: numbers only (page 2 has the LPs). */
+/** One or two pallets: with their LP numbers; more: every number spelled out ("#3, #5, #6"),
+ *  never a range — "5–8" read as a minus sign or a quantity. Page 2 has the LPs. */
 const palletText = (ps: { seq: number; label: string }[]) =>
-  ps.length <= 2 ? ps.map(p => `#${p.seq} ${p.label}`).join(', ') : palletRuns(ps.map(p => p.seq));
+  ps.length <= 2 ? ps.map(p => `#${p.seq} ${p.label}`).join(', ') : ps.map(p => `#${p.seq}`).join(', ');
 
 function printable(ws: ExcelJS.Worksheet, headerRow: number) {
   ws.pageSetup = {
@@ -210,18 +199,20 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
 
   // ── 2. 拣货明细: container by container
   const d = workbook.addWorksheet('拣货明细');
-  d.columns = [{ width: 18 }, { width: 20 }, { width: 18 }, { width: 36 }, { width: 22 }, { width: 10 }, { width: 10 }, { width: 8 }];
-  head(d, '拣货明细 Containers', 8);
-  const dh = d.addRow(['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '取 Take', '剩 Stays', '✓']);
+  d.columns = [{ width: 18 }, { width: 20 }, { width: 18 }, { width: 36 }, { width: 22 }, { width: 11 }, { width: 9 }, { width: 11 }, { width: 6 }];
+  head(d, '拣货明细 Containers', 9);
+  // Per container: what was in it before this bid → taken → what stays in it (not the SO's total).
+  const dh = d.addRow(['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '盘内原有', '取 Take', '盘内剩', '✓']);
   styleHdr(dh);
   for (const r of rows) {
-    const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text, r.take, r.left, '☐']);
-    row.getCell(6).numFmt = NUM;
-    row.getCell(7).numFmt = NUM;
+    const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text,
+      r.left + r.take, r.take, r.left, '☐']);
+    [6, 7, 8].forEach(c => { row.getCell(c).numFmt = NUM; });
+    row.getCell(7).font = { bold: true };
   }
-  const dt = d.addRow(['', '', '', '', 'Total', rows.reduce((t, r) => t + r.take, 0), '', '']);
+  const dt = d.addRow(['', '', '', '', 'Total', '', rows.reduce((t, r) => t + r.take, 0), '', '']);
   dt.font = { bold: true };
-  dt.getCell(6).numFmt = NUM;
+  dt.getCell(7).numFmt = NUM;
   printable(d, dh.number);
 
   await save(workbook, `${opts.draft ? 'DRAFT-' : ''}Pick-list-${name.replace(/[^\w-]+/g, '_')}.xlsx`);
