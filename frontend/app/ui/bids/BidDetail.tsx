@@ -7,6 +7,7 @@ import { bidApi, type Bid, type BidDraft, type BidDraftLine } from '@/app/lib/bi
 import { exportBidSummary, exportPickList } from '@/app/lib/bidExcel';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
 import { ReadingSteps } from './ReadingStatus';
+import PickSheet from './PickSheet';
 import {
   BidStatusBadge, ChevronIcon, DownloadIcon, ImageIcon, PlusIcon, RefreshIcon, TrashIcon, TruckIcon,
   fmt, iconBtn, panel,
@@ -702,20 +703,10 @@ function AllocationEditor({ line, containers, draft, onChange }: {
 
 function ReservedView({ bid }: { bid: Bid }) {
   const lines = bid.draft?.lines || [];
-  const pick = bid.pick_list || [];
-  // Floor order, one block per pallet: the picker walks pallet by pallet.
-  const groups: { key: string; so: string; seq: number; label: string; take: number; rows: typeof pick }[] = [];
-  for (const r of pick) {
-    const key = `${r.so_number}#${r.pallet_seq}`;
-    let g = groups[groups.length - 1];
-    if (!g || g.key !== key) { g = { key, so: r.so_number, seq: r.pallet_seq, label: r.pallet_label, take: 0, rows: [] }; groups.push(g); }
-    g.rows.push(r);
-    g.take += r.take;
-  }
   return (
     <>
-      <div style={panel}>
-        <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--hair)', fontSize: 12, color: 'var(--ink-3)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+      <div style={{ ...panel, marginBottom: 12 }}>
+        <div style={{ padding: '10px 14px', fontSize: 12, color: 'var(--ink-3)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <span>{lines.length} lines · <b className="num" style={{ color: 'var(--ink)' }}>{fmt(bid.total_qty)}</b> chips</span>
           {bid.reserved_at && <span>reserved {bid.reserved_at.slice(0, 10)}</span>}
           {bid.snapshot && (
@@ -726,62 +717,8 @@ function ReservedView({ bid }: { bid: Bid }) {
             </span>
           )}
         </div>
-        <div className="table-scroll">
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
-            <thead><tr>
-              <th style={thS}>Buyer MPN</th><th style={thS}>Our part</th>
-              <th style={{ ...thS, textAlign: 'right' }}>Qty</th>
-            </tr></thead>
-            <tbody>
-              {lines.map(l => (
-                <tr key={l.uid} style={{ borderTop: '1px solid var(--hair)' }}>
-                  <td style={tdS} className="mono">{l.mpn_text}</td>
-                  <td style={{ ...tdS, color: 'var(--ink-2)' }} className="mono">{l.part}</td>
-                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{fmt(l.qty)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       </div>
-
-      <div style={{ margin: '18px 0 8px', fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
-        拣货单 Pick list — {pick.length} containers on {groups.length} pallets
-      </div>
-      <div style={panel}>
-        <div className="table-scroll">
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
-            <thead><tr>
-              <th style={thS}>Container</th><th style={thS}>Part</th>
-              <th style={{ ...thS, textAlign: 'right' }}>Take</th><th style={{ ...thS, textAlign: 'right' }}>Stays</th>
-            </tr></thead>
-            <tbody>
-              {groups.map(g => (
-                <React.Fragment key={g.key}>
-                  <tr style={{ background: 'var(--surface-2)', borderTop: '1px solid var(--hair)' }}>
-                    <td colSpan={2} style={{ ...tdS, fontSize: 12 }}>
-                      <span className="mono">{g.so}</span>
-                      <span style={{ color: 'var(--ink-3)' }}> · Pallet #{g.seq} {g.label}</span>
-                    </td>
-                    <td style={{ ...tdS, textAlign: 'right', fontSize: 12, color: 'var(--ink-3)' }} className="num">{fmt(g.take)}</td>
-                    <td style={{ ...tdS, fontSize: 12, color: 'var(--ink-3)', textAlign: 'right' }}>{g.rows.length} container{g.rows.length === 1 ? '' : 's'}</td>
-                  </tr>
-                  {g.rows.map((r, i) => (
-                    <tr key={i} style={{ borderTop: '1px solid var(--hair)' }}>
-                      <td style={{ ...tdS, color: 'var(--ink-2)', paddingLeft: 26 }} className="mono">{r.barcode}</td>
-                      <td style={tdS} className="mono">{r.part}</td>
-                      <td style={{ ...tdS, textAlign: 'right', fontWeight: 500 }} className="num">{fmt(r.take)}</td>
-                      <td style={{ ...tdS, textAlign: 'right', color: r.left ? 'var(--warn)' : 'var(--ink-4)' }} className="num">
-                        {r.left ? `${fmt(r.left)} stay` : 'empty'}
-                      </td>
-                    </tr>
-                  ))}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <PickSheet bid={bid} />
     </>
   );
 }

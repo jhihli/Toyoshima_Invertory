@@ -35,7 +35,8 @@ export async function exportRemainingStock(parts: StockPart[]) {
   ]));
   const total = ws.addRow(['', '', '', '', '', 'Total', '', '']);
   total.getCell(6).font = { bold: true };
-  if (left.length) total.getCell(7).value = { formula: `SUM(G2:G${1 + left.length})` };
+  // Formula + cached result: Protected View does not recalculate, it shows the stored value.
+  if (left.length) total.getCell(7).value = { formula: `SUM(G2:G${1 + left.length})`, result: left.reduce((t, p) => t + p.available, 0) };
 
   const bySo = workbook.addWorksheet('By SO');
   bySo.columns = [{ width: 20 }, { width: 16 }, { width: 12 }, { width: 12 }];
@@ -88,8 +89,10 @@ export async function exportBidSummary(bid: Bid) {
   const last = ws.rowCount;
   const tot = ws.addRow(['Total', '', '', 0, 0, 0]);
   tot.font = { bold: true };
+  const sums = [snap.before, snap.removed, snap.after];
   ['D', 'E', 'F'].forEach((col, i) => {
-    tot.getCell(4 + i).value = { formula: `SUM(${col}${first}:${col}${last})` };
+    // Formula + cached result: Excel's Protected View shows the stored value, it does not recalculate.
+    tot.getCell(4 + i).value = { formula: `SUM(${col}${first}:${col}${last})`, result: sums[i] };
     tot.getCell(4 + i).numFmt = NUM;
   });
 
@@ -108,8 +111,10 @@ export async function exportBidSummary(bid: Bid) {
   const sLast = so.rowCount;
   const sTot = so.addRow(['Total', '', 0, 0, 0]);
   sTot.font = { bold: true };
+  const soSums = [0, 0, 0];
+  for (const p of snap.parts) for (const x of p.sos) { soSums[0] += x.before; soSums[1] += x.removed; soSums[2] += x.after; }
   ['C', 'D', 'E'].forEach((col, i) => {
-    sTot.getCell(3 + i).value = { formula: `SUM(${col}${sFirst}:${col}${sLast})` };
+    sTot.getCell(3 + i).value = { formula: `SUM(${col}${sFirst}:${col}${sLast})`, result: soSums[i] };
     sTot.getCell(3 + i).numFmt = NUM;
   });
 
