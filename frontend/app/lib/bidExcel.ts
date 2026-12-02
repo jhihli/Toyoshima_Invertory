@@ -118,6 +118,24 @@ export async function exportBidSummary(bid: Bid) {
 
 /** The floor's pick list. `draft`: printed before the bid is confirmed (prepare the chips while
  *  waiting for the PO) — nothing is taken from stock yet, and the sheet says so. */
+// Pick-list highlights: what to take (green), a part sold out (red), a tray to split (orange),
+// a part number to check (yellow row + the reason under the MPN).
+const TAKE_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FF1F6B3A' } };
+const SOLD_OUT_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFC0392B' } };
+const SPLIT_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFD35400' } };
+const NOTE_COLOR = 'FFB45309';
+const SOLD_OUT_FMT = '#,##0;-#,##0;"0 卖完"';
+const SPLIT_FMT = '[>0]#,##0" 拆盘";#,##0';
+
+/** Why a line is yellow, in a few words: the buyer's spelling vs ours. */
+function checkReason(buyer: string, ours: string) {
+  const b = buyer.trim().toUpperCase(), o = ours.trim().toUpperCase();
+  if (b === o) return '截图两段读法不一致，请对照截图';
+  if (b.startsWith(o)) return `→ 我们的料号 ${ours}（Paul 多了 ${buyer.trim().slice(ours.trim().length)}）`;
+  if (o.startsWith(b)) return `→ 我们的料号 ${ours}（我们多了 ${ours.trim().slice(buyer.trim().length)}）`;
+  return `→ 我们的料号 ${ours}（写法不同，请核对）`;
+}
+
 /** One or two pallets: with their LP numbers; more: every number spelled out ("#3, #5, #6"),
  *  never a range — "5–8" read as a minus sign or a quantity. Page 2 has the LPs. */
 const palletText = (ps: { seq: number; label: string }[]) =>
@@ -176,9 +194,22 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
         k === 0 ? num(l.total_before) : '', k === 0 ? num(l.total_after) : '',
       ]);
       [5, 6, 7, 8, 9].forEach(c => { row.getCell(c).numFmt = NUM; });
-      row.getCell(5).font = { bold: true };
+      row.getCell(5).font = TAKE_FONT;
       row.getCell(4).alignment = { wrapText: true, vertical: 'top' };
-      if (l.yellow) row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
+      if (k === 0 && l.total_after === 0) {            // the part is sold out after this bid
+        row.getCell(9).numFmt = SOLD_OUT_FMT;
+        row.getCell(9).font = SOLD_OUT_FONT;
+      }
+      if (l.yellow) {
+        row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
+        if (k === 0) {
+          row.getCell(1).value = { richText: [
+            { text: l.mpn_text + '\n' },
+            { text: checkReason(l.mpn_text, l.part), font: { size: 9, color: { argb: NOTE_COLOR } } },
+          ] };
+          row.getCell(1).alignment = { wrapText: true, vertical: 'top' };
+        }
+      }
     });
     if (groups.length > 1) {
       const sub = ws.addRow(['', '', '小计 Subtotal', '', l.take, '', '', '', '']);
@@ -191,10 +222,16 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
   const tot = ws.addRow(['Total', '', '', '', grand, '', '', '', '']);
   tot.font = { bold: true };
   tot.getCell(5).numFmt = NUM;
-  if ((bid.sheet || []).some(l => l.yellow)) {
-    ws.addRow([]);
-    ws.addRow(['黄色：截图的料号和我们的料号不完全一样，请核对（第 2 页"我们的料号"就是盘上标签印的料号）。']).font = { italic: true, color: { argb: 'FF7A4F0D' } };
-  }
+  ws.addRow([]);
+  const legend = ws.addRow(['']);
+  legend.getCell(1).value = { richText: [
+    { text: '说明：', font: { bold: true } },
+    { text: '本次取', font: TAKE_FONT }, { text: ' 绿色 = 要拿的数量　' },
+    { text: '0 卖完', font: SOLD_OUT_FONT }, { text: ' = 这颗料全部卖完　' },
+    { text: '黄色行', font: { bold: true, color: { argb: NOTE_COLOR } } },
+    { text: ' = 截图料号和我们的料号不完全一样，请核对（第 2 页"我们的料号"就是盘上标签印的料号）' },
+  ] };
+  legend.font = { size: 10 };
   printable(ws, headerRow);
 
   // ── 2. 拣货明细: container by container
@@ -208,11 +245,23 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
     const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text,
       r.left + r.take, r.take, r.left, '☐']);
     [6, 7, 8].forEach(c => { row.getCell(c).numFmt = NUM; });
-    row.getCell(7).font = { bold: true };
+    row.getCell(7).font = TAKE_FONT;
+    if (r.left > 0) {                                  // only part of the tray goes: count it out
+      row.getCell(8).numFmt = SPLIT_FMT;
+      row.getCell(8).font = SPLIT_FONT;
+    }
   }
   const dt = d.addRow(['', '', '', '', 'Total', '', rows.reduce((t, r) => t + r.take, 0), '', '']);
   dt.font = { bold: true };
   dt.getCell(7).numFmt = NUM;
+  d.addRow([]);
+  const dl = d.addRow(['']);
+  dl.getCell(1).value = { richText: [
+    { text: '说明：', font: { bold: true } },
+    { text: '取', font: TAKE_FONT }, { text: ' 绿色 = 从这盘拿的数量　' },
+    { text: '拆盘', font: SPLIT_FONT }, { text: ' = 这盘只拿一部分，数出来，剩下的留在原盘' },
+  ] };
+  dl.font = { size: 10 };
   printable(d, dh.number);
 
   await save(workbook, `${opts.draft ? 'DRAFT-' : ''}Pick-list-${name.replace(/[^\w-]+/g, '_')}.xlsx`);
