@@ -75,7 +75,7 @@ export async function exportBidSummary(bid: Bid) {
   // ── Summary: one row per part (every part, sold or not)
   const ws = workbook.addWorksheet('Summary');
   ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 15 }, { width: 17 }, { width: 15 }];
-  head(ws, `${name} — 库存汇总 / Stock summary`, ['Part', 'Manufacturer', 'Item Group', '扣之前 Before', '本次扣掉 Removed', '扣之后 After']);
+  head(ws, `${name} — Stock summary`, ['Part', 'Manufacturer', 'Item Group', 'Before', 'Removed', 'After']);
   const first = ws.rowCount + 1;
   for (const p of snap.parts) {
     const row = ws.addRow([p.part, titleWords(p.manufacturer), p.item_group, p.before, p.removed, p.after]);
@@ -96,7 +96,7 @@ export async function exportBidSummary(bid: Bid) {
   // ── By SO: the same, split per order
   const so = workbook.addWorksheet('By SO');
   so.columns = [{ width: 22 }, { width: 16 }, { width: 15 }, { width: 17 }, { width: 15 }];
-  head(so, `${name} — by SO`, ['Part', 'SO No.', '扣之前 Before', '本次扣掉 Removed', '扣之后 After']);
+  head(so, `${name} — by SO`, ['Part', 'SO No.', 'Before', 'Removed', 'After']);
   const sFirst = so.rowCount + 1;
   for (const p of snap.parts) {
     p.sos.forEach((s, i) => {
@@ -124,15 +124,21 @@ const TAKE_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FF1F6B3A'
 const SOLD_OUT_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFC0392B' } };
 const SPLIT_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFD35400' } };
 const NOTE_COLOR = 'FFB45309';
-const SOLD_OUT_FMT = '#,##0;-#,##0;"0 卖完"';
-const SPLIT_FMT = '[>0]#,##0" 拆盘";#,##0';
+const SOLD_OUT_FMT = '#,##0;-#,##0;"Sold out"';
 
 /** Why a line is yellow, in a few words: the buyer's spelling vs ours. */
-function checkReason(buyer: string, ours: string) {
+function checkReason(buyer: string, ours: string, en = false) {
   const b = buyer.trim().toUpperCase(), o = ours.trim().toUpperCase();
+  const extraBuyer = buyer.trim().slice(ours.trim().length), extraOurs = ours.trim().slice(buyer.trim().length);
+  if (en) {
+    if (b === o) return 'the screenshot was read two ways — check it against the screenshot';
+    if (b.startsWith(o)) return `→ our part ${ours} (the buyer adds ${extraBuyer})`;
+    if (o.startsWith(b)) return `→ our part ${ours} (ours adds ${extraOurs})`;
+    return `→ our part ${ours} (spelled differently — check)`;
+  }
   if (b === o) return '截图两段读法不一致，请对照截图';
-  if (b.startsWith(o)) return `→ 我们的料号 ${ours}（Paul 多了 ${buyer.trim().slice(ours.trim().length)}）`;
-  if (o.startsWith(b)) return `→ 我们的料号 ${ours}（我们多了 ${ours.trim().slice(buyer.trim().length)}）`;
+  if (b.startsWith(o)) return `→ 我们的料号 ${ours}（Paul 多了 ${extraBuyer}）`;
+  if (o.startsWith(b)) return `→ 我们的料号 ${ours}（我们多了 ${extraOurs}）`;
   return `→ 我们的料号 ${ours}（写法不同，请核对）`;
 }
 
@@ -160,6 +166,8 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
   const ExcelJSMod = (await import('exceljs')).default;
   const workbook = new ExcelJSMod.Workbook();
   const name = bid.name || `Bid ${bid.id}`;
+  const en = !opts.draft;                          // the final pick list is English only
+  const T = (draft: string, final: string) => (en ? final : draft);
   const meta = [
     bid.bid_date && `Bid date ${bid.bid_date}`, bid.buyer && `Buyer ${bid.buyer}`, bid.po_number && `PO ${bid.po_number}`,
     !opts.draft && bid.reserved_at && `Confirmed ${bid.reserved_at.slice(0, 10)}`,
@@ -175,11 +183,13 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
     ws.addRow([]);
   };
 
-  // ── 1. Bid 清单: the buyer's lines → which SO
-  const ws = workbook.addWorksheet('Bid 清单');
+  // ── 1. Bid lines: the buyer's lines → which SO
+  const ws = workbook.addWorksheet(T('Bid 清单', 'Bid lines'));
   ws.columns = [{ width: 22 }, { width: 16 }, { width: 16 }, { width: 34 }, { width: 10 }, { width: 13 }, { width: 13 }, { width: 13 }, { width: 13 }];
-  head(ws, '拣货单 Pick list', 9);
-  const hdr = ws.addRow(['MPN', 'Manufacturer', '去哪张 SO 取', '托盘 Pallets', '本次取', '该 SO 扣之前', '该 SO 扣之后', '总库存 扣之前', '总库存 扣之后']);
+  head(ws, T('拣货单 Pick list', 'Pick list'), 9);
+  const hdr = ws.addRow(en
+    ? ['MPN', 'Manufacturer', 'Take from SO', 'Pallets', 'Qty to take', 'SO stock before', 'SO stock after', 'Total stock before', 'Total stock after']
+    : ['MPN', 'Manufacturer', '去哪张 SO 取', '托盘 Pallets', '本次取', '该 SO 扣之前', '该 SO 扣之后', '总库存 扣之前', '总库存 扣之后']);
   styleHdr(hdr);
   hdr.alignment = { wrapText: true, vertical: 'middle' };
   const headerRow = hdr.number;
@@ -200,19 +210,10 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
         row.getCell(9).numFmt = SOLD_OUT_FMT;
         row.getCell(9).font = SOLD_OUT_FONT;
       }
-      if (l.yellow) {
-        row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
-        if (k === 0) {
-          row.getCell(1).value = { richText: [
-            { text: l.mpn_text + '\n' },
-            { text: checkReason(l.mpn_text, l.part), font: { size: 9, color: { argb: NOTE_COLOR } } },
-          ] };
-          row.getCell(1).alignment = { wrapText: true, vertical: 'top' };
-        }
-      }
+      if (l.yellow) row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
     });
     if (groups.length > 1) {
-      const sub = ws.addRow(['', '', '小计 Subtotal', '', l.take, '', '', '', '']);
+      const sub = ws.addRow(['', '', T('小计 Subtotal', 'Subtotal'), '', l.take, '', '', '', '']);
       sub.font = { bold: true, color: { argb: 'FF3D3B37' } };
       sub.getCell(5).numFmt = NUM;
       sub.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0EDE8' } }; });
@@ -224,42 +225,59 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
   tot.getCell(5).numFmt = NUM;
   ws.addRow([]);
   const legend = ws.addRow(['']);
-  legend.getCell(1).value = { richText: [
+  legend.getCell(1).value = { richText: en ? [
+    { text: 'Legend: ', font: { bold: true } },
+    { text: 'Qty to take', font: TAKE_FONT }, { text: ' (green) = quantity to pick    ' },
+    { text: 'Sold out', font: SOLD_OUT_FONT }, { text: ' = no stock of this part left    ' },
+    { text: 'Yellow row', font: { bold: true, color: { argb: NOTE_COLOR } } },
+    { text: ' = the buyer\'s part number differs slightly from ours — check it ("Our part" on page 2 is the number on the tray label)' },
+  ] : [
     { text: '说明：', font: { bold: true } },
     { text: '本次取', font: TAKE_FONT }, { text: ' 绿色 = 要拿的数量　' },
-    { text: '0 卖完', font: SOLD_OUT_FONT }, { text: ' = 这颗料全部卖完　' },
+    { text: 'Sold out', font: SOLD_OUT_FONT }, { text: ' = 这颗料全部卖完　' },
     { text: '黄色行', font: { bold: true, color: { argb: NOTE_COLOR } } },
     { text: ' = 截图料号和我们的料号不完全一样，请核对（第 2 页"我们的料号"就是盘上标签印的料号）' },
   ] };
   legend.font = { size: 10 };
+  // Why each yellow line is yellow — listed under the legend, not inside the table.
+  for (const l of (bid.sheet || []).filter(x => x.yellow)) {
+    const r = ws.addRow(['']);
+    r.getCell(1).value = { richText: [
+      { text: `${en ? '   ' : '　'}• ${l.mpn_text} `, font: { bold: true, size: 10 } },
+      { text: checkReason(l.mpn_text, l.part, en), font: { size: 10, color: { argb: NOTE_COLOR } } },
+    ] };
+  }
   printable(ws, headerRow);
 
-  // ── 2. 拣货明细: container by container
-  const d = workbook.addWorksheet('拣货明细');
+  // ── 2. Containers: container by container
+  const d = workbook.addWorksheet(T('拣货明细', 'Containers'));
   d.columns = [{ width: 18 }, { width: 20 }, { width: 18 }, { width: 36 }, { width: 22 }, { width: 11 }, { width: 9 }, { width: 11 }, { width: 6 }];
-  head(d, '拣货明细 Containers', 9);
+  head(d, T('拣货明细 Containers', 'Containers'), 9);
   // Per container: what was in it before this bid → taken → what stays in it (not the SO's total).
-  const dh = d.addRow(['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '盘内原有', '取 Take', '盘内剩', '✓']);
+  const dh = d.addRow(en
+    ? ['SO No.', 'Pallet', 'Our part', 'Container', 'Buyer MPN', 'In container', 'Take', 'Left in container', '✓']
+    : ['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '盘内原有', '取 Take', '盘内剩', '✓']);
   styleHdr(dh);
   for (const r of rows) {
     const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text,
       r.left + r.take, r.take, r.left, '☐']);
     [6, 7, 8].forEach(c => { row.getCell(c).numFmt = NUM; });
     row.getCell(7).font = TAKE_FONT;
-    if (r.left > 0) {                                  // only part of the tray goes: count it out
-      row.getCell(8).numFmt = SPLIT_FMT;
-      row.getCell(8).font = SPLIT_FONT;
-    }
+    if (r.left > 0) row.getCell(8).font = SPLIT_FONT;   // only part of the tray goes: count it out
   }
   const dt = d.addRow(['', '', '', '', 'Total', '', rows.reduce((t, r) => t + r.take, 0), '', '']);
   dt.font = { bold: true };
   dt.getCell(7).numFmt = NUM;
   d.addRow([]);
   const dl = d.addRow(['']);
-  dl.getCell(1).value = { richText: [
+  dl.getCell(1).value = { richText: en ? [
+    { text: 'Legend: ', font: { bold: true } },
+    { text: 'Take', font: TAKE_FONT }, { text: ' (green) = quantity to pick from this container    ' },
+    { text: 'Left in container', font: SPLIT_FONT }, { text: ' (orange) = only part of the tray goes: count it out, the rest stays in the tray' },
+  ] : [
     { text: '说明：', font: { bold: true } },
     { text: '取', font: TAKE_FONT }, { text: ' 绿色 = 从这盘拿的数量　' },
-    { text: '拆盘', font: SPLIT_FONT }, { text: ' = 这盘只拿一部分，数出来，剩下的留在原盘' },
+    { text: '盘内剩', font: SPLIT_FONT }, { text: ' 橙色 = 这盘只拿一部分，数出来，剩下的留在原盘' },
   ] };
   dl.font = { size: 10 };
   printable(d, dh.number);
