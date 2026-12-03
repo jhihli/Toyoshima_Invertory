@@ -90,6 +90,7 @@ class PalletLookupTests(TestCase):
         data = resp.json()['data']
         self.assertEqual(data['pallet_id'], pallet.id)
         self.assertEqual(data['so_number'], 'SO112750')
+        self.assertEqual(data['vendor_name'], 'TestVendor')
         self.assertEqual(data['licence_number'], 'hdh77')
         self.assertEqual(data['gateload_number'], '1')
         self.assertEqual(data['pallet_barcode'], 'SO112750-hdh77-1')

@@ -78,6 +78,7 @@ urlpatterns = [
     path('scanner/sos/<int:so_pk>/photos/', views.scanner_so_photo_upload, name='scanner-so-photo-upload'),
     path('scanner/pallets/lookup/', views.scanner_pallet_lookup, name='scanner-pallet-lookup'),
     path('scanner/pallets/<int:pallet_pk>/boxes/bulk/', views.scanner_box_bulk_create, name='scanner-box-bulk-create'),
+    path('scanner/pallets/<int:pallet_pk>/boxes/add/', views.scanner_box_add, name='scanner-box-add'),
     path('scanner/pallets/<int:pallet_pk>/boxes/', views.scanner_box_list, name='scanner-box-list'),
     path('scanner/pallets/<int:pallet_pk>/checklists/bulk/', views.scanner_checklist_bulk_create, name='scanner-checklist-bulk-create'),
     path('scanner/pallets/<int:pallet_pk>/checklists/', views.scanner_checklist_list, name='scanner-checklist-list'),

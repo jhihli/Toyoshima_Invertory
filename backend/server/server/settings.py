@@ -162,12 +162,16 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ],
     'DEFAULT_THROTTLE_CLASSES': [
-        'rest_framework.throttling.AnonRateThrottle',
+        # AnonRateThrottle, but requests with the scanner API key count in
+        # their own 'scanner' bucket — see product/throttles.py.
+        'product.throttles.ScannerAwareAnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
     ],
     'DEFAULT_THROTTLE_RATES': {
         'anon': '60/minute',
         'user': '600/minute',
+        # Shared by every handheld: they all arrive from the office's one IP.
+        'scanner': os.getenv('SCANNER_THROTTLE_RATE', '600/minute'),
     },
 }
 

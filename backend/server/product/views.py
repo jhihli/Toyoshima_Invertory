@@ -1020,18 +1020,23 @@ def _lot_inbound(data):
         so_number=so_number,
         defaults=so_defaults,
     )
-    last_seq = so.pallets.order_by('-pallet_seq').values_list('pallet_seq', flat=True).first()
-    pallet = Pallet.objects.create(
-        so=so,
-        pallet_seq=(last_seq or 0) + 1,
-        in_weight_gross=pallet_weight or 0,
-        qty=pallet_qty or 1,
-        licence_number=data.get('licence_number', ''),
-        gateload_number=data.get('gateload_number', ''),
-        material_type=data.get('material_type', ''),     # ← add
-        location=data.get('location', ''),               # ← add
-        board_qty=data.get('board_qty') or None,
-    )
+    # 多台扫描机同时对同一个 SO 建托盘：先锁住这个 SO 行，再读最大 pallet_seq。
+    # 不加锁时两边都读到同一个最大值、都 +1，后到的那个撞上 (so, pallet_seq)
+    # 唯一约束而失败。锁只锁这一个 SO，不同 SO 的请求互不等待。
+    with transaction.atomic():
+        SO.objects.select_for_update().filter(pk=so.pk).first()
+        last_seq = so.pallets.order_by('-pallet_seq').values_list('pallet_seq', flat=True).first()
+        pallet = Pallet.objects.create(
+            so=so,
+            pallet_seq=(last_seq or 0) + 1,
+            in_weight_gross=pallet_weight or 0,
+            qty=pallet_qty or 1,
+            licence_number=data.get('licence_number', ''),
+            gateload_number=data.get('gateload_number', ''),
+            material_type=data.get('material_type', ''),     # ← add
+            location=data.get('location', ''),               # ← add
+            board_qty=data.get('board_qty') or None,
+        )
     return Response({'success': True, 'data': {
         'so': SOSerializer(so).data,
         'pallet': PalletSerializer(pallet).data,
@@ -1090,7 +1095,7 @@ def scanner_pallet_lookup(request):
     # 按 id 二次排序：同一秒内建的两条托盘 created_at 可能相同，
     # 只按 created_at 排会导致「取最新」不确定。
     matches = (Pallet.objects
-               .select_related('so')
+               .select_related('so__vendor')
                .filter(licence_number=barcode)
                .order_by('-created_at', '-id'))
     pallet = matches.first()
@@ -1101,6 +1106,9 @@ def scanner_pallet_lookup(request):
         'pallet_id': pallet.id,
         'so_id': pallet.so_id,
         'so_number': pallet.so.so_number,
+        # 供应商属于 SO。箱子/检查表标签要印它，而建托盘的往往是另一台设备，
+        # 所以由服务器给出，不能只靠本机记录。
+        'vendor_name': pallet.so.vendor.name if pallet.so.vendor_id else '',
         'licence_number': pallet.licence_number,
         'gateload_number': pallet.gateload_number,
         # 服务器直接给出组装好的托盘条码，设备照它打印即可，不必自己再拼一次
@@ -1165,6 +1173,41 @@ def scanner_box_bulk_create(request, pallet_pk):
         'created': created,
         'skipped': existing[:target],
         'total': len(existing) + len(created),
+    }})
+
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def scanner_box_add(request, pallet_pk):
+    """给托盘加一箱，返回加完后的总箱数。
+
+    设备打印一张箱标签就调用一次。+1 由服务器在托盘行锁里完成，而不是设备
+    先 GET 箱数、自己 +1、再用 boxes/bulk/ 上报总数——那样两台设备同时打印时
+    会读到同一个箱数、上报同一个总数，结果打了两张标签却只多一箱。
+
+    请求体可选 {"note": "..."}。注意：这个接口每调用一次就新建一行，不要对
+    已经成功的请求重试。
+    """
+    err = _check_scanner_key(request)
+    if err:
+        return err
+
+    note = (request.data.get('note') or '') if isinstance(request.data, dict) else ''
+    if not isinstance(note, str):
+        return Response({'success': False, 'error': 'note must be a string'}, status=400)
+
+    with transaction.atomic():
+        pallet = (Pallet.objects.select_for_update().select_related('so')
+                  .filter(pk=pallet_pk).first())
+        if pallet is None:
+            return Response({'success': False, 'error': 'Pallet not found'}, status=404)
+        box = Box.objects.create(pallet=pallet, barcode=Box.compose_barcode(pallet), note=note)
+        total = pallet.boxes.count()
+
+    return Response({'success': True, 'data': {
+        'created': {'id': box.id, 'barcode': box.barcode},
+        'total': total,
     }})
 
 
