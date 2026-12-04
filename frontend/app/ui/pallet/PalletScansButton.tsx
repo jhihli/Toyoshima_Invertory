@@ -85,12 +85,15 @@ export default function PalletScansButton({ soId, palletId, count, label, style,
                     </a>
                   )}
                   <div style={{ flex: '1 1 140px', minWidth: 0 }}>
-                    <StatusBadge s={s} />
-                    <div style={{ fontSize: 11.5, color: s.status === 'failed' ? 'var(--err)' : 'var(--ink-4)', marginTop: 4 }}>
-                      {s.status === 'processing' ? <ReadingLine s={s} />
-                        : s.status === 'failed' ? s.error
-                        : <>#{s.id} · {new Date(s.created_at).toLocaleString()}</>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <StatusBadge s={s} />
+                      {s.status === 'processing' && <span style={{ fontSize: 11.5 }}><ReadingLine s={s} /></span>}
                     </div>
+                    {s.status !== 'processing' && (
+                      <div style={{ fontSize: 11.5, color: s.status === 'failed' ? 'var(--err)' : 'var(--ink-4)', marginTop: 4 }}>
+                        {s.status === 'failed' ? s.error : <>#{s.id} · {new Date(s.created_at).toLocaleString()}</>}
+                      </div>
+                    )}
                   </div>
                   {(s.status === 'ready' || s.status === 'confirmed') && (
                     <Button variant={s.status === 'ready' ? 'primary' : 'outline'} style={{ height: 40 }}

@@ -122,12 +122,14 @@ export default function ChecklistScans({ soId, pallets, onApplied }: {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <StatusBadge s={s} />
                   <span style={{ fontSize: 13, fontWeight: 500 }}>{palletLabel(s) || (s.status === 'processing' ? 'Reading the sheet…' : 'Pallet not identified')}</span>
+                  {s.status === 'processing' && <span style={{ fontSize: 11.5 }}><ReadingLine s={s} /></span>}
                 </div>
-                <div style={{ fontSize: 11, color: s.status === 'failed' ? 'var(--err)' : 'var(--ink-4)', marginTop: 2 }}>
-                  {s.status === 'failed' ? s.error
-                    : s.status === 'processing' ? <ReadingLine s={s} />
-                    : `#${s.id} · ${new Date(s.created_at).toLocaleString()}${Number(s.cost_usd) ? ` · $${Number(s.cost_usd).toFixed(2)}` : ''}`}
-                </div>
+                {s.status !== 'processing' && (
+                  <div style={{ fontSize: 11, color: s.status === 'failed' ? 'var(--err)' : 'var(--ink-4)', marginTop: 2 }}>
+                    {s.status === 'failed' ? s.error
+                      : `#${s.id} · ${new Date(s.created_at).toLocaleString()}${Number(s.cost_usd) ? ` · $${Number(s.cost_usd).toFixed(2)}` : ''}`}
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {s.status === 'ready' && (

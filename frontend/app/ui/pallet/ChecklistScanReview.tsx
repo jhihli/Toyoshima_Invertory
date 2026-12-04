@@ -19,6 +19,49 @@ import {
 
 const YELLOW = '#f5eedf';
 const YELLOW_LINE = '#e4d9b6';
+
+/** Why a field is yellow, in words — shown under it so the owner knows what to check. */
+function Why({ items }: { items: (string | false | null | undefined)[] }) {
+  const list = items.filter(Boolean) as string[];
+  if (!list.length) return null;
+  return (
+    <div style={{ marginTop: 6, display: 'grid', gap: 2 }}>
+      {list.map(t => <div key={t} style={{ fontSize: 11.5, color: '#7a5a1f', lineHeight: 1.45 }}>⚠ {t}</div>)}
+    </div>
+  );
+}
+
+function mpnWhy(m: DraftMpn) {
+  const y = (f: string) => m.yellow.includes(f);
+  const conflict = m.current_board_qty != null && m.current_board_qty !== m.board_qty;
+  return [
+    y('mpn') && (m.match === 'near'
+      ? `MPN: the sheet says “${m.text}”, the catalog has “${m.name}” — a close name, not identical. Check it is the same board, or pick another.`
+      : m.match === 'new'
+        ? `MPN: “${m.text}” is not in the catalog — confirming creates it as a new MPN. Pick an existing one if it is a spelling variant.`
+        : 'MPN: the handwriting in the header was hard to read — check the board type.'),
+    y('board_qty') && !conflict && (m.board_qty == null
+      ? 'Boards: no board count was read from the header — type it in.'
+      : 'Boards: the board count was hard to read — check the number.'),
+  ];
+}
+
+function lineWhy(l: DraftLine) {
+  const y = (f: string) => l.yellow.includes(f);
+  const read = l.raw_model ? `“${l.raw_model}”` : 'the handwriting';
+  return [
+    y('part') && (l.part_source === 'candidate'
+      ? `Part: read as ${read}, changed to the known part ${l.part} (handwriting look-alikes such as G/6, B/8, S/5). Check it.`
+      : l.part_source === 'near'
+        ? `Part: read as ${read}; the closest known part is ${l.part}. Check it.`
+        : l.part_source === 'unknown'
+          ? `Part: ${read} is not a known part of this pallet's boards — check the spelling.`
+          : `Part: ${read} was hard to read — check it.`),
+    y('qty') && (l.qty == null ? 'Qty: no quantity was read — type it in.' : 'Qty: the number was hard to read — check it.'),
+    y('index') && 'Sticker number (#) could not be read.',
+    y('capacity') && 'Memory: this part has no memory class yet — pick 1G / 2G if it is memory.',
+  ];
+}
 const RED = '#f3e2dd';
 const RED_LINE = '#e4c4bb';
 
@@ -167,6 +210,12 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
             {error && <Banner tone="red">{error}</Banner>}
             {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
             {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
+            {!readOnly && (draft.mpns.some(m => m.yellow.length) || draft.lines.some(l => l.yellow.length)) && (
+              <div style={{ fontSize: 12, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 14, height: 14, background: YELLOW, border: `1px solid ${YELLOW_LINE}`, borderRadius: 2, flexShrink: 0 }} />
+                Yellow = please check: the reader wasn&apos;t sure, or matched what it read to a known name. The reason is under each field.
+              </div>
+            )}
 
             <PalletSection draft={draft} readOnly={readOnly} onPick={id => rebuild({ pallet_id: id })} />
             <BoardsSection draft={draft} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
@@ -286,6 +335,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
             style={{ ...fieldSty, width: '100%', background: YELLOW }} />
         </label>
       )}
+      <Why items={mpnWhy(m)} />
       {conflict && (
         <div style={{ marginTop: 8, padding: 8, background: YELLOW, borderRadius: 3, fontSize: 12.5 }}>
           This pallet already has <b>{m.current_board_qty}</b> boards of it; the sheet says <b>{m.board_qty ?? '—'}</b>.
@@ -412,6 +462,7 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
           {l.capacity_source && l.capacity && <div style={{ fontSize: 11, color: 'var(--ink-4)' }}>{l.capacity} via {l.capacity_source}</div>}
         </div>
       </div>
+      <Why items={lineWhy(l)} />
       {l.flag && <div style={{ fontSize: 12, color: 'var(--err)', marginTop: 6 }}>{l.flag}</div>}
       {l.action === 'conflict' && l.existing && (
         <div style={{ marginTop: 8, padding: 8, background: YELLOW, borderRadius: 3, fontSize: 12.5 }}>
