@@ -153,8 +153,23 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
 
   const blocking = !draft || !draft.pallet_id || draft.errors.length > 0;
   const title = (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      {scan?.image_url && (
+        <button onClick={() => setViewer(true)} title="放大照片 / Enlarge the photo" style={{
+          display: 'block', padding: 0, width: 34, height: 42, border: '1px solid var(--hair-strong)', borderRadius: 3,
+          background: 'var(--surface-2)', cursor: 'zoom-in', overflow: 'hidden', flexShrink: 0,
+        }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={scan.image_url} alt="Checklist sheet" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+        </button>
+      )}
       Checklist photo #{scanId}
+      {scan?.image_url && (
+        <button onClick={() => setViewer(true)} style={{
+          height: 26, padding: '0 8px', fontSize: 11.5, fontFamily: 'inherit', fontWeight: 400, cursor: 'pointer',
+          border: '1px solid var(--hair-strong)', borderRadius: 3, background: 'var(--surface)', color: 'var(--ink-3)',
+        }}>🔍 放大 Enlarge</button>
+      )}
       {scan && scan.status !== 'ready' && <Badge tone={scan.status === 'confirmed' ? 'ok' : 'neutral'}>{scan.status}</Badge>}
     </span>
   );
@@ -174,59 +189,38 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
 
   return (
     <Modal open onClose={onClose} title={title} width={1280} footer={footer}>
+      {viewer && scan?.image_url && <PhotoViewer src={scan.image_url} onClose={() => setViewer(false)} />}
       {!draft ? (
         <div style={{ padding: 24, color: error ? 'var(--err)' : 'var(--ink-4)' }}>{error || 'Loading…'}</div>
       ) : (
-        <div style={{
-          display: 'grid', gap: isMobile ? 10 : 18, alignItems: 'start',
-          gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : '220px minmax(0,1fr)',
-        }}>
-          {/* Photo: small by default, opens full screen to zoom */}
-          {scan?.image_url && (
-            <div style={isMobile ? { display: 'flex', alignItems: 'center', gap: 10 } : { position: 'sticky', top: 0 }}>
-              <button onClick={() => setViewer(true)} title="放大 / Enlarge" style={{
-                position: 'relative', display: 'block', padding: 0, border: '1px solid var(--hair)', borderRadius: 4,
-                background: 'var(--surface-2)', cursor: 'zoom-in', overflow: 'hidden',
-                width: isMobile ? 72 : '100%', height: isMobile ? 90 : 290,
-              }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={scan.image_url} alt="Checklist sheet"
-                  style={{ width: '100%', height: '100%', objectFit: isMobile ? 'cover' : 'contain', display: 'block' }} />
-                {!isMobile && (
-                  <span style={{
-                    position: 'absolute', right: 6, bottom: 6, padding: '3px 8px', borderRadius: 3,
-                    background: 'rgba(26,25,23,0.72)', color: '#fff', fontSize: 11.5,
-                  }}>🔍 放大 Enlarge</span>
-                )}
-              </button>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: isMobile ? 0 : 6, lineHeight: 1.5 }}>
-                {isMobile ? '点图放大 · Tap to enlarge' : '点图片全屏放大，可再放大到 2× / 3× 对照手写。'}
-              </div>
+        <div className="scan-review" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
+          {error && <Banner tone="red">{error}</Banner>}
+          {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
+          {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
+          {!readOnly && (draft.mpns.some(m => m.yellow.length) || draft.lines.some(l => l.yellow.length)) && (
+            <div style={{ fontSize: 12, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ width: 14, height: 14, background: YELLOW, border: `1px solid ${YELLOW_LINE}`, borderRadius: 2, flexShrink: 0 }} />
+              Yellow = please check: the reader wasn&apos;t sure, or matched what it read to a known name. The reason is under each field.
             </div>
           )}
-          {viewer && scan?.image_url && <PhotoViewer src={scan.image_url} onClose={() => setViewer(false)} />}
 
-          {/* Draft */}
-          <div className="scan-review" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
-            {error && <Banner tone="red">{error}</Banner>}
-            {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
-            {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
-            {!readOnly && (draft.mpns.some(m => m.yellow.length) || draft.lines.some(l => l.yellow.length)) && (
-              <div style={{ fontSize: 12, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 14, height: 14, background: YELLOW, border: `1px solid ${YELLOW_LINE}`, borderRadius: 2, flexShrink: 0 }} />
-                Yellow = please check: the reader wasn&apos;t sure, or matched what it read to a known name. The reason is under each field.
-              </div>
-            )}
-
-            <PalletSection draft={draft} readOnly={readOnly} onPick={id => rebuild({ pallet_id: id })} />
-            <BoardsSection draft={draft} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
-              onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
-            <LinesSection draft={draft} readOnly={readOnly} isMobile={isMobile}
-              onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
-            <RowsSection draft={draft} readOnly={readOnly} onChoose={choose} />
-            {check && <CheckSection check={check} />}
-            {draft.notes && <Banner tone="neutral">Reader&apos;s notes: {draft.notes}</Banner>}
+          <div style={{
+            display: 'grid', gap: 10, alignItems: 'start',
+            gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr)',
+          }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+              <PalletSection draft={draft} readOnly={readOnly} onPick={id => rebuild({ pallet_id: id })} />
+              <BoardsSection draft={draft} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
+                onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+              <LinesSection draft={draft} readOnly={readOnly} isMobile={isMobile}
+                onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
+              <RowsSection draft={draft} readOnly={readOnly} onChoose={choose} />
+            </div>
           </div>
+          {check && <CheckSection check={check} />}
+          {draft.notes && <Banner tone="neutral">Reader&apos;s notes: {draft.notes}</Banner>}
         </div>
       )}
     </Modal>
@@ -378,8 +372,13 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
       {m.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: 4 }}>{n}</div>)}
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)', minHeight: isMobile ? 32 : 22 }}>
         <input type="checkbox" checked={m.skip} disabled={readOnly} style={checkSty} onChange={e => onChoose(x => { x.skip = e.target.checked; })} />
-        Leave this board type out
+        不加入这个板型 · Skip this board type
       </label>
+      <div style={{ fontSize: 11, color: 'var(--ink-4)', lineHeight: 1.45 }}>
+        {m.skip
+          ? 'Skipped: confirming will not add this board type or its board count to the pallet, and adds none of its chips. The checklist lines are still saved.'
+          : 'Tick only if this note is not a board on this pallet (e.g. a remark, or a board type you will add by hand).'}
+      </div>
     </div>
   );
 }
@@ -516,7 +515,10 @@ function CheckSection({ check }: { check: ScanCheck }) {
     error: { tone: 'err' as const, text: check.error || 'This draft cannot be applied as it is.' },
   }[check.status];
   return (
-    <Section title="Reconciliation" extra={<Badge tone={head.tone}>{head.text}</Badge>}>
+    <Section title="对账 Reconciliation" extra={<>
+      <Badge tone={head.tone}>{head.text}</Badge>
+      <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>Boards × chips per board should equal the chips counted on the lines.</span>
+    </>}>
       <div className="table-scroll">
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, minWidth: 320 }}>
           <thead>
