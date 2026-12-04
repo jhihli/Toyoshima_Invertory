@@ -81,6 +81,8 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [viewer, setViewer] = useState(false);
+  /** Undo asks first — inside the dialog's footer, not a browser popup. */
+  const [askUndo, setAskUndo] = useState(false);
   const [mpnOptions, setMpnOptions] = useState<MpnOption[]>([]);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readOnly = scan?.status !== 'ready';
@@ -153,8 +155,6 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   };
 
   const undo = async () => {
-    if (!window.confirm('撤销这次确认？\n\n这张照片写入的清单行、板型和板数会全部恢复成确认之前的样子，'
-      + '照片回到「待检查」，可以修改后重新确认。\n\nUndo this confirm?')) return;
     setBusy(true);
     setError('');
     try {
@@ -168,6 +168,7 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
       setError(apiErrorMessage(e) || 'Undo failed.');
     } finally {
       setBusy(false);
+      setAskUndo(false);
     }
   };
 
@@ -195,17 +196,33 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
     </span>
   );
 
-  const footer = readOnly ? (
+  const footer = readOnly ? (askUndo ? (
+    <div style={{
+      flex: 1, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+      padding: '8px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca',
+    }}>
+      <div style={{ flex: '1 1 320px', minWidth: 0, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--err)' }}>撤销这次确认？ · Undo this confirm?</div>
+        <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+          这张照片写入的清单行、板型和板数会恢复成确认之前的样子，照片回到「待检查」，可以修改后重新确认。
+        </div>
+      </div>
+      <Button variant="ghost" onClick={() => setAskUndo(false)} disabled={busy} style={{ height: 40 }}>取消 Cancel</Button>
+      <Button variant="danger" onClick={undo} disabled={busy} style={{ height: 40, padding: '0 18px', borderColor: 'var(--err)', background: 'var(--err)', color: '#fff', fontWeight: 600 }}>
+        {busy ? '处理中…' : '确认撤销'}
+      </Button>
+    </div>
+  ) : (
     <>
       {scan?.status === 'confirmed' && (
-        <Button variant="ghost" onClick={undo} disabled={busy} style={{ height: 44, marginRight: 'auto', color: 'var(--err)' }}
+        <Button variant="ghost" onClick={() => setAskUndo(true)} disabled={busy} style={{ height: 44, marginRight: 'auto', color: 'var(--err)' }}
           title="把这次确认写入的资料全部恢复，照片回到待检查">
-          {busy ? 'Working…' : '↶ 撤销确认 · Undo confirm'}
+          ↶ 撤销确认 · Undo confirm
         </Button>
       )}
       <Button variant="outline" onClick={onClose} style={{ height: 44 }}>Close</Button>
     </>
-  ) : (
+  )) : (
     <>
       <Button variant="ghost" onClick={discard} disabled={busy} style={{ height: 44, marginRight: 'auto' }}>Discard</Button>
       <Button variant="outline" onClick={onClose} disabled={busy} style={{ height: 44 }}>Later</Button>
