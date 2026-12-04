@@ -110,7 +110,8 @@ export default function PalletScansButton({ soId, palletId, count, label, style,
         {reviewId != null && (
           <ChecklistScanReview scanId={reviewId}
             onClose={() => { setReviewId(null); load(); }}
-            onConfirmed={() => { setReviewId(null); setOpen(false); onApplied(); }} />
+            onConfirmed={() => { setReviewId(null); setOpen(false); onApplied(); }}
+            onChanged={() => { load(); onApplied(); }} />
         )}
       </span>
     </>

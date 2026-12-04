@@ -17,6 +17,7 @@ description: API endpoints reference and error handling for TGT Inventory
 | POST | `checklist-scans/<id>/rebuild/` | `{pallet_id?, overrides?}` → re-derived draft (no model call) |
 | POST | `checklist-scans/<id>/confirm/` | `{draft}` → applied in one transaction; 409 = stale draft |
 | POST | `checklist-scans/<id>/discard/`, `retry/` | Discard / read again |
+| POST | `checklist-scans/<id>/undo/` | Take a confirm back (journal-reversed, back to ready); 409 = edited since, 400 = confirmed before undo existed |
 | POST | `checklist-scans/analyzer-callback/` | Office image-analyzer result — **no JWT**, `X-IA-Signature` HMAC over `"<X-IA-Timestamp>." + body`, ≤5 min old |
 
 ## Bids and chip stock (`/product/`, JWT, admin/manager only)

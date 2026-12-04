@@ -8,6 +8,8 @@ preview_check(pallet,d) apply_draft inside a savepoint that is always rolled bac
                         Pallet.checklist_check() on the would-be state: reconciliation is the
                         existing checker run on the draft, never a second implementation.
 learn_from_confirm(d)   owner corrections → ChecklistCorrection.
+undo_confirm(p, result) reverses a confirm from the journal apply_draft left in its result,
+                        refusing (409) when anything it wrote was changed since.
 
 Owner edits come in two kinds. Choices (tick a chip addition, use the sheet value for a
 conflicting row, keep/replace a board count, tick a deletion) are flipped in the draft
@@ -31,7 +33,8 @@ Draft shape (all keys always present):
 """
 import re
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 
 from .models import (
     Pallet, MPN, Chip, ChipBrand, PalletMPN, Checklist, PalletChipNG, ChecklistCorrection, SoldStockError,
@@ -126,6 +129,11 @@ def _has_content(row):
 
 def _snapshot(row):
     return {'brand': row.brand or '', 'model': row.model or '', 'qty': row.qty}
+
+
+def _state(row):
+    """What apply_draft writes on a row — the journal's before/after."""
+    return {'brand': row.brand or '', 'model': row.model or '', 'qty': row.qty, 'chip_id': row.chip_id}
 
 
 def _as_qty(v):
@@ -588,6 +596,7 @@ def apply_draft(pallet, draft):
         raise DraftError('This draft is for a different pallet; rebuild it.')
     res = {'mpns_created': 0, 'chips_created': 0, 'brands_created': 0, 'pallet_mpns_created': 0,
            'pallet_mpns_updated': 0, 'filled': 0, 'replaced': 0, 'created': 0, 'deleted': 0}
+    journal = res['journal'] = []          # every write, in order, for undo_confirm()
     with transaction.atomic():
         Pallet.objects.select_for_update().filter(pk=pallet.pk).first()
         brands = {}
@@ -601,6 +610,7 @@ def apply_draft(pallet, draft):
                 if b is None:
                     b = ChipBrand.objects.create(name=name)
                     res['brands_created'] += 1
+                    journal.append({'t': 'brand', 'id': b.id})
                 brands[name.upper()] = b
             return brands[name.upper()]
 
@@ -619,6 +629,7 @@ def apply_draft(pallet, draft):
                 if mpn is None:
                     mpn = MPN.objects.create(name=name[:100])
                     res['mpns_created'] += 1
+                    journal.append({'t': 'mpn', 'id': mpn.id})
             have = list(mpn.chips.all())
             for c in m.get('chips') or []:
                 part = ' '.join((c.get('part') or '').split())
@@ -630,12 +641,15 @@ def apply_draft(pallet, draft):
                 have.append(Chip.objects.create(mpn=mpn, chip_mpn=part[:100], brand=brand_obj(c.get('brand')),
                                                 slot_group=(c.get('slot_group') or '')[:50], item_group=ig, qty=1))
                 res['chips_created'] += 1
+                journal.append({'t': 'chip', 'id': have[-1].id})
             qty = _as_qty(m.get('board_qty'))
             row = PalletMPN.objects.filter(pallet=pallet, mpn=mpn).first()
             if row is None:
-                PalletMPN.objects.create(pallet=pallet, mpn=mpn, board_qty=qty)
+                pm = PalletMPN.objects.create(pallet=pallet, mpn=mpn, board_qty=qty)
                 res['pallet_mpns_created'] += 1
+                journal.append({'t': 'pm_new', 'id': pm.id, 'qty': qty})
             elif m.get('board_qty_choice', 'sheet') == 'sheet' and row.board_qty != qty:
+                journal.append({'t': 'pm_set', 'id': row.id, 'before': row.board_qty, 'after': qty})
                 row.board_qty = qty
                 row.save(update_fields=['board_qty'])
                 res['pallet_mpns_updated'] += 1
@@ -683,12 +697,14 @@ def apply_draft(pallet, draft):
                 raise DraftError(f'Checklist #{i} was filled in after this draft was built; rebuild it.', 409)
             if act == 'conflict' and _snapshot(row) != (l.get('existing') or {}):
                 raise DraftError(f'Checklist #{i} changed after this draft was built; rebuild it.', 409)
-            old_chip = row.chip
+            old_chip, before = row.chip, _state(row)
             row.brand, row.model, row.qty, row.chip = c['brand'], c['model'], c['qty'], c['chip']
             try:
                 row.save(update_fields=['brand', 'model', 'qty', 'chip'])
             except SoldStockError as e:
                 raise DraftError(f'Checklist #{i}: {e}')
+            journal.append({'t': 'row_set', 'id': row.id, 'barcode': row.barcode, 'before': before,
+                            'after': _state(row)})
             if row.is_ng:
                 for ch in {old_chip, row.chip}:
                     PalletChipNG.recompute(pallet, ch)
@@ -699,9 +715,10 @@ def apply_draft(pallet, draft):
             if i != start + off:
                 raise DraftError(f'Checklist #{i} cannot be created: the next free number is #{start + off}.',
                                  409 if i > start + off else 400)
-            Checklist.objects.create(pallet=pallet, barcode=Checklist.compose_barcode(pallet, i),
-                                     brand=c['brand'], model=c['model'], qty=c['qty'], chip=c['chip'])
+            new = Checklist.objects.create(pallet=pallet, barcode=Checklist.compose_barcode(pallet, i),
+                                           brand=c['brand'], model=c['model'], qty=c['qty'], chip=c['chip'])
             res['created'] += 1
+            journal.append({'t': 'row_new', 'id': new.id, 'barcode': new.barcode, 'after': _state(new)})
 
         for d in draft.get('delete_rows') or []:
             if not d.get('apply'):
@@ -713,9 +730,104 @@ def apply_draft(pallet, draft):
                 raise DraftError(f"Checklist #{d['index']} has content now; it was not deleted.", 409)
             if d['index'] <= sheet_top:
                 raise DraftError(f"Checklist #{d['index']} is not after the sheet's last line; not deleted.")
+            journal.append({'t': 'row_del', 'barcode': row.barcode})
             row.delete()
             res['deleted'] += 1
     return res
+
+
+def _drop_if_unused(obj):
+    """Delete a catalog object this confirm created, unless something now uses it."""
+    try:
+        with transaction.atomic():
+            obj.delete()
+    except (ProtectedError, IntegrityError):
+        pass
+
+
+def undo_confirm(pallet, result):
+    """Reverse one confirm, newest write first. One transaction; DraftError (nothing changed)
+    when a row or board count it wrote has been edited since, a line it wrote was sold in a
+    bid, or the confirm predates the journal. Catalog additions (MPN, chip, brand) are
+    removed only if nothing else uses them by now; corrections it taught are taken back."""
+    journal = (result or {}).get('journal')
+    if journal is None:
+        raise DraftError('This photo was confirmed before undo existed, so it cannot be undone '
+                         'automatically — edit the pallet by hand.')
+    with transaction.atomic():
+        Pallet.objects.select_for_update().filter(pk=pallet.pk).first()
+        ng_chips = set()
+        for e in reversed(journal):
+            t = e['t']
+            if t in ('row_set', 'row_new'):
+                row = Checklist.objects.filter(pk=e['id'], pallet=pallet).first()
+                name = f"#{_row_index(row) if row else e.get('barcode', '?')}"
+                if row is None or _state(row) != e['after']:
+                    raise DraftError(f'Checklist {name} was changed after this confirm, so it was not undone. '
+                                     'Change it back by hand first, or edit the pallet directly.', 409)
+                if t == 'row_new':
+                    later = [i for i in (_row_index(r) for r in pallet.checklists.exclude(pk=row.pk))
+                             if i is not None and i > (_row_index(row) or 0)]
+                    if later:
+                        raise DraftError(f'Checklist {name} is no longer the last line, so it was not removed.', 409)
+                    if row.is_ng:
+                        ng_chips.add(row.chip_id)
+                    try:
+                        row.delete()
+                    except ProtectedError:
+                        raise DraftError(f'Checklist {name} is already sold in a bid; release the bid first.', 409)
+                    continue
+                b = e['before']
+                if row.is_ng:
+                    ng_chips |= {row.chip_id, b['chip_id']}
+                row.brand, row.model, row.qty, row.chip_id = b['brand'], b['model'], b['qty'], b['chip_id']
+                try:
+                    row.save(update_fields=['brand', 'model', 'qty', 'chip'])
+                except SoldStockError as err:
+                    raise DraftError(f'Checklist {name}: {err}', 409)
+            elif t == 'row_del':
+                if not pallet.checklists.filter(barcode=e['barcode']).exists():
+                    Checklist.objects.create(pallet=pallet, barcode=e['barcode'])
+            elif t in ('pm_new', 'pm_set'):
+                pm = PalletMPN.objects.filter(pk=e['id'], pallet=pallet).select_related('mpn').first()
+                want = e['qty'] if t == 'pm_new' else e['after']
+                if pm is None:
+                    if t == 'pm_new':
+                        continue                      # already removed by hand
+                    raise DraftError('A board type this confirm changed was removed since; undo refused.', 409)
+                if pm.board_qty != want:
+                    raise DraftError(f'The board count of {pm.mpn.name} was changed after this confirm '
+                                     f'({want} → {pm.board_qty}), so it was not undone.', 409)
+                if t == 'pm_new':
+                    pm.delete()
+                else:
+                    pm.board_qty = e['before']
+                    pm.save(update_fields=['board_qty'])
+            elif t in ('chip', 'mpn', 'brand'):
+                model = {'chip': Chip, 'mpn': MPN, 'brand': ChipBrand}[t]
+                obj = model.objects.filter(pk=e['id']).first()
+                if obj is None:
+                    continue
+                if t == 'mpn' and (obj.chips.exists() or obj.pallet_mpns.exists()):
+                    continue
+                _drop_if_unused(obj)
+            elif t == 'corr':
+                c = ChecklistCorrection.objects.filter(pk=e['id']).first()
+                if c is None:
+                    continue
+                prev = e.get('prev')
+                if prev is None and c.count <= 1:
+                    c.delete()
+                elif prev is None:
+                    c.count -= 1
+                    c.save(update_fields=['count'])
+                else:
+                    c.count, c.resolved, c.raw_text = prev['count'], prev['resolved'], prev['raw_text']
+                    c.save(update_fields=['count', 'resolved', 'raw_text'])
+            else:
+                raise DraftError(f'Unknown journal entry {t!r}.')
+        for cid in ng_chips - {None}:
+            PalletChipNG.recompute(pallet, Chip.objects.filter(pk=cid).first())
 
 
 class _Rollback(Exception):

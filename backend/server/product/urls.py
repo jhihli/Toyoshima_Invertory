@@ -22,6 +22,7 @@ urlpatterns = [
     path('checklist-scans/<int:pk>/rebuild/', scan_views.scan_rebuild, name='checklist-scan-rebuild'),
     path('checklist-scans/<int:pk>/confirm/', scan_views.scan_confirm, name='checklist-scan-confirm'),
     path('checklist-scans/<int:pk>/discard/', scan_views.scan_discard, name='checklist-scan-discard'),
+    path('checklist-scans/<int:pk>/undo/', scan_views.scan_undo, name='checklist-scan-undo'),
     path('checklist-scans/<int:pk>/retry/', scan_views.scan_retry, name='checklist-scan-retry'),
 
     # MPNs

@@ -331,7 +331,8 @@ Checklist until they confirm the review screen.
   `apply_draft` (the single writer, one transaction, re-validates everything; rows only via
   `next_index()`/`compose_barcode()`; never overwrites a row with content unless `use_sheet`,
   never deletes a row with content or a non-trailing row, never edits/deletes existing chips,
-  never removes a PalletMPN, never writes weight), `preview_check` (apply in a rolled-back
+  never removes a PalletMPN, never writes weight; journals every write in `result['journal']`),
+  `undo_confirm` (reverses that journal), `preview_check` (apply in a rolled-back
   savepoint → `checklist_check()`; **don't write a second reconciliation**). Chip additions to an
   existing MPN are opt-in (shared by every order).
 - Background: a daemon thread per photo, started on commit (no Celery) — with `analyzer` it only
@@ -399,7 +400,8 @@ User roles: `admin`, `manager`, `vz_user`, `r2_user`, `n_user`. Role-based menu 
 - Checklist scans (JWT, admin/manager only): `POST/GET sos/<id>/checklist-scans/` (multipart
   `images`; `?pallet=`), `GET checklist-scans/<id>/`, and POSTs under `checklist-scans/<id>/`:
   `preview/ {draft}`, `rebuild/ {pallet_id?, overrides?}`, `confirm/ {draft}` (409 = the pallet
-  changed since the draft — rebuild), `discard/`, `retry/`. `POST checklist-scans/analyzer-callback/`
+  changed since the draft — rebuild), `undo/` (a confirmed scan back to ready, reversed from the
+  `result.journal` apply_draft writes; 409 = something it wrote was edited since), `discard/`, `retry/`. `POST checklist-scans/analyzer-callback/`
   is the image-analyzer's HMAC-signed result (no JWT)
 
 ---

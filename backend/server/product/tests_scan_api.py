@@ -17,7 +17,7 @@ from django.utils import timezone
 from PIL import Image
 
 from product import scan_reader
-from product.models import Checklist, ChecklistScan, ChecklistCorrection, PalletMPN
+from product.models import Checklist, ChecklistScan, ChecklistCorrection, Chip, ChipBrand, MPN, PalletMPN
 from product.tests_scan import api_client
 from product.tests_scan_draft import CL2, Cl2Fixture
 
@@ -138,6 +138,63 @@ class ScanApiTests(Cl2Fixture):
         # twice → refused
         again = self.client.post(f'/product/checklist-scans/{sid}/confirm/', {'draft': draft}, format='json')
         self.assertEqual(again.status_code, 400)
+
+    # ── undo
+    def world(self):
+        """Everything a confirm can touch, as comparable values."""
+        return (sorted(Checklist.objects.values_list('barcode', 'brand', 'model', 'qty', 'chip_id')),
+                sorted(PalletMPN.objects.values_list('pallet_id', 'mpn_id', 'board_qty')),
+                sorted(MPN.objects.values_list('id', 'name')), sorted(Chip.objects.values_list('id', 'chip_mpn')),
+                sorted(ChipBrand.objects.values_list('id', 'name')),
+                sorted(ChecklistCorrection.objects.values_list('kind', 'raw_key', 'resolved', 'count')))
+
+    def confirmed(self):
+        sid, _ = self.scan_ready()
+        draft = self.client.post(f'/product/checklist-scans/{sid}/rebuild/',
+                                 {'overrides': {'lines': {'1': {'part': 'SLKM8', 'qty': 191}}}},
+                                 format='json').json()['draft']
+        for m in draft['mpns']:
+            for c in m['chips']:
+                c['apply'] = True
+        before = self.world()
+        r = self.client.post(f'/product/checklist-scans/{sid}/confirm/', {'draft': draft}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotEqual(self.world(), before)
+        return sid, before
+
+    def test_undo_puts_everything_back_and_the_photo_can_be_confirmed_again(self):
+        sid, before = self.confirmed()
+        r = self.client.post(f'/product/checklist-scans/{sid}/undo/', format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['status'], 'ready')
+        self.assertIsNone(r.json()['result'])
+        self.assertEqual(self.world(), before)                  # rows, board types, catalog, corrections
+        draft = r.json()['draft']
+        self.assertEqual({l['action'] for l in draft['lines']} - {'flag'}, {'fill'})
+        again = self.client.post(f'/product/checklist-scans/{sid}/confirm/', {'draft': draft}, format='json')
+        self.assertEqual(again.status_code, 200, again.content)
+
+    def test_undo_refused_when_a_line_was_edited_after_confirm(self):
+        sid, _ = self.confirmed()
+        row = Checklist.objects.get(barcode=f'{self.barcode}-1')
+        row.qty = 5
+        row.save()
+        after = self.world()
+        r = self.client.post(f'/product/checklist-scans/{sid}/undo/', format='json')
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertIn('#1', r.json()['error'])
+        self.assertEqual(self.world(), after)                   # nothing changed
+        self.assertEqual(ChecklistScan.objects.get(pk=sid).status, 'confirmed')
+
+    def test_undo_needs_the_journal(self):
+        sid, _ = self.confirmed()
+        s = ChecklistScan.objects.get(pk=sid)
+        s.result = {'filled': 7}                                # confirmed before undo existed
+        s.save()
+        r = self.client.post(f'/product/checklist-scans/{sid}/undo/', format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('before undo existed', r.json()['error'])
+        self.assertEqual(self.client.post('/product/checklist-scans/999999/undo/').status_code, 404)
 
     def test_stale_confirm_is_409_and_writes_nothing(self):
         sid, scan = self.scan_ready()

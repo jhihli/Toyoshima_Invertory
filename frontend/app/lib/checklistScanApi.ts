@@ -138,5 +138,7 @@ export const scanApi = {
     apiPost<ChecklistScan>(`/checklist-scans/${id}/rebuild/`, d),
   confirm: (id: number, draft: ScanDraft) => apiPost<ChecklistScan>(`/checklist-scans/${id}/confirm/`, { draft }),
   discard: (id: number) => apiPost<ChecklistScan>(`/checklist-scans/${id}/discard/`, {}),
+  /** Take a confirm back: its writes are reversed and the photo is "To review" again (409 = edited since). */
+  undo: (id: number) => apiPost<ChecklistScan>(`/checklist-scans/${id}/undo/`, {}),
   retry: (id: number) => apiPost<ChecklistScan>(`/checklist-scans/${id}/retry/`, {}),
 };

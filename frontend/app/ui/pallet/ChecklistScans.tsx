@@ -152,7 +152,8 @@ export default function ChecklistScans({ soId, pallets, onApplied }: {
 
       {reviewId != null && (
         <ChecklistScanReview scanId={reviewId} onClose={() => { setReviewId(null); load(); }}
-          onConfirmed={() => { setReviewId(null); load(); onApplied(); }} />
+          onConfirmed={() => { setReviewId(null); load(); onApplied(); }}
+          onChanged={() => { load(); onApplied(); }} />
       )}
     </div>
   );

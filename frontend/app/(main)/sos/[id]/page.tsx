@@ -1564,7 +1564,6 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
               <col style={{ width: '8%' }} />
               <col style={{ width: '7%' }} />
               <col style={{ width: '7%' }} />
-              <col style={{ width: '8%' }} />
               <col style={{ width: '5%' }} />
               <col style={{ width: '11%' }} />
             </colgroup>
@@ -1666,7 +1665,7 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
                 </tr>
               )}
               {pallets.length === 0 && (
-                <tr><td colSpan={13}><Empty label="No pallets yet" sub="Click 'Add pallet' to start." /></td></tr>
+                <tr><td colSpan={12}><Empty label="No pallets yet" sub="Click 'Add pallet' to start." /></td></tr>
               )}
             </tbody>
           </table>

@@ -7,6 +7,7 @@
     POST checklist-scans/<pk>/rebuild/         {pallet_id?, overrides?} → scan (no model call)
     POST checklist-scans/<pk>/confirm/         {draft} → scan; 400/409 {error}
     POST checklist-scans/<pk>/discard/         → scan
+    POST checklist-scans/<pk>/undo/            confirmed → ready again, the confirm's writes reversed; 409 {error}
     POST checklist-scans/<pk>/retry/           → scan (failed, ready, or stale processing)
     POST checklist-scans/analyzer-callback/    office image-analyzer result; HMAC-signed, no JWT
 """
@@ -23,7 +24,7 @@ from rest_framework.response import Response
 
 from . import scan_analyzer, scan_worker
 from .models import SO, ChecklistScan
-from .scan_draft import DraftError, apply_draft, build_draft, learn_from_confirm, preview_check
+from .scan_draft import DraftError, apply_draft, build_draft, learn_from_confirm, preview_check, undo_confirm
 from .scan_match import fuzzy_key
 from .views import IsAdminOrManager
 
@@ -220,9 +221,32 @@ def scan_confirm(request, pk):
             result = apply_draft(pallet, draft)
             learned = learn_from_confirm(draft)
             result['corrections_recorded'] = len(learned)
+            result['journal'] += [{'t': 'corr', 'id': c.id, 'prev': c.prev} for c in learned]
             s.confirmed, s.result, s.pallet = draft, result, pallet
             s.status, s.confirmed_at = 'confirmed', timezone.now()
             s.save(update_fields=['confirmed', 'result', 'pallet', 'status', 'confirmed_at', 'updated_at'])
+    except DraftError as e:
+        return _bad(str(e), e.status)
+    return Response(_full(request, s))
+
+
+@api_view(['POST'])
+@permission_classes(PERMS)
+def scan_undo(request, pk):
+    """Take a confirm back: its writes are reversed and the photo is To review again."""
+    try:
+        with transaction.atomic():
+            s = _get(pk, lock=True)
+            if s is None:
+                return _not_found()
+            if s.status != 'confirmed' or s.pallet is None:
+                return _bad(f'This scan is {s.status}; only a confirmed scan can be undone.')
+            undo_confirm(s.pallet, s.result)
+            confirmed = s.confirmed or {}
+            s.draft = build_draft(s, pallet=s.pallet, overrides=confirmed.get('overrides'), previous=confirmed)
+            s.confirmed, s.result, s.confirmed_at = None, None, None
+            s.status, s.error = 'ready', ''
+            s.save(update_fields=['draft', 'confirmed', 'result', 'confirmed_at', 'status', 'error', 'updated_at'])
     except DraftError as e:
         return _bad(str(e), e.status)
     return Response(_full(request, s))

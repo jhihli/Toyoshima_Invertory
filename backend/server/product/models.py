@@ -771,6 +771,8 @@ class ChecklistCorrection(models.Model):
             return None
         obj, created = cls.objects.get_or_create(
             kind=kind, raw_key=k, defaults={'raw_text': raw.strip()[:200], 'resolved': resolved.strip()[:200]})
+        # What it was before this call (None = created now), so a confirm can be undone.
+        obj.prev = None if created else {'count': obj.count, 'resolved': obj.resolved, 'raw_text': obj.raw_text}
         if not created:
             obj.count += 1
             obj.resolved = resolved.strip()[:200]

@@ -68,8 +68,10 @@ const RED_LINE = '#e4c4bb';
 
 type MpnOption = { id: number; name: string };
 
-export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
+export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onChanged }: {
   scanId: number; onClose: () => void; onConfirmed: () => void;
+  /** The pallet changed without closing the dialog (a confirm was undone). */
+  onChanged?: () => void;
 }) {
   const isMobile = useIsMobile();
   const toast = useToast();
@@ -150,6 +152,25 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
     }
   };
 
+  const undo = async () => {
+    if (!window.confirm('撤销这次确认？\n\n这张照片写入的清单行、板型和板数会全部恢复成确认之前的样子，'
+      + '照片回到「待检查」，可以修改后重新确认。\n\nUndo this confirm?')) return;
+    setBusy(true);
+    setError('');
+    try {
+      const s = await scanApi.undo(scanId);
+      setScan(s);
+      setDraft(s.draft ?? null);
+      setCheck(s.draft?.check ?? null);
+      toast('已撤销确认，可以修改后重新确认');
+      onChanged?.();
+    } catch (e) {
+      setError(apiErrorMessage(e) || 'Undo failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const discard = async () => {
     setBusy(true);
     try { await scanApi.discard(scanId); toast('Discarded'); onClose(); }
@@ -175,7 +196,15 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
   );
 
   const footer = readOnly ? (
-    <Button variant="outline" onClick={onClose} style={{ height: 44 }}>Close</Button>
+    <>
+      {scan?.status === 'confirmed' && (
+        <Button variant="ghost" onClick={undo} disabled={busy} style={{ height: 44, marginRight: 'auto', color: 'var(--err)' }}
+          title="把这次确认写入的资料全部恢复，照片回到待检查">
+          {busy ? 'Working…' : '↶ 撤销确认 · Undo confirm'}
+        </Button>
+      )}
+      <Button variant="outline" onClick={onClose} style={{ height: 44 }}>Close</Button>
+    </>
   ) : (
     <>
       <Button variant="ghost" onClick={discard} disabled={busy} style={{ height: 44, marginRight: 'auto' }}>Discard</Button>
