@@ -42,6 +42,7 @@ from .models import (
 from .scan_match import (
     norm, fuzzy_key, mpn_key, same_part, similarity, capacity_class, decode_capacity, parse_weight,
 )
+from .scan_local import header_parts
 
 NEAR_MPN = 0.8          # best MPN similarity at/above which it is pre-selected (yellow)
 SUGGEST_MPN = 0.6       # MPN names at/above this are offered as suggestions
@@ -102,6 +103,11 @@ class Catalog:
         scored = sorted(((SequenceMatcher(None, k, pk).ratio(), e['part']) for pk, e in self.parts.items()),
                         reverse=True)
         return [p for s, p in scored[:limit] if s >= SUGGEST_PART]
+
+    def is_brand(self, text):
+        """A known chip brand or an owner abbreviation of one."""
+        t = ' '.join((text or '').split())
+        return bool(t) and (t.upper() in self.brands or bool(ChecklistCorrection.lookup('brand_abbrev', t)))
 
     def brand_name(self, text):
         """Written brand → canonical name: owner abbreviation, else an existing ChipBrand
@@ -167,6 +173,20 @@ def match_pallet(so, label_barcode):
     return hits[0] if len(hits) == 1 else None
 
 
+def near_pallet(so, label_barcode):
+    """The one pallet of `so` whose label differs from the reading by a single character
+    (printed 05LP00092201-15 read as 06LP00092201-15). None when it's not exactly one."""
+    k = fuzzy_key(label_barcode)
+    if len(k) < 8:
+        return None
+    hits = []
+    for p in so.pallets.select_related('so'):
+        own = fuzzy_key(f'{p.licence_number}{p.gateload_number}')
+        if len(own) == len(k) and sum(a != b for a, b in zip(own, k)) == 1:
+            hits.append(p)
+    return hits[0] if len(hits) == 1 else None
+
+
 def _merge_overrides(prev, new):
     out = {'lines': {}, 'mpns': {}, 'capacity': {}}
     for src in (prev or {}, new or {}):
@@ -207,6 +227,12 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     if pallet is None:
         pallet = match_pallet(so, label['pallet_barcode'])
     if pallet is None:
+        pallet = near_pallet(so, label['pallet_barcode'])
+        if pallet is not None:
+            label['pallet_near'] = True
+            warnings.append(f"The label was read as '{label['pallet_barcode']}'; picked the pallet "
+                            f"{pallet.compose_barcode()} (one character different). Check it is the right pallet.")
+    if pallet is None:
         errors.append(f"No pallet of {so.so_number} matches the label '{label['pallet_barcode']}'. "
                       f"Pick the pallet.")
     else:
@@ -218,10 +244,11 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
 
     # ── lines: resolve parts first; header braces refer to them ('AL', '1G')
     lines = []
+    sheet_parts = [norm(p) for p in header_parts(t.get('header_groups') or [])]
     for raw in t.get('lines') or []:
         idx = raw.get('index')
         lo = (ov['lines'].get(str(idx)) or {}) if idx is not None else {}
-        lines.append(_resolve_line(raw, lo, cat, ov['capacity']))
+        lines.append(_resolve_line(raw, lo, cat, ov['capacity'], sheet_parts))
     lines.sort(key=lambda l: (l['index'] is None, l['index'] or 0))
 
     header_classes = []
@@ -277,13 +304,14 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     return draft
 
 
-def _resolve_line(raw, lo, cat, cap_overrides):
+def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
     raw_model = ' '.join((raw.get('model_text') or '').split())
     brand_text = raw.get('brand_text') or ''
     yellow = []
     # A brand written into the model cell ("ASPEED AST2400").
     toks = raw_model.split(' ')
-    if not brand_text and len(toks) > 1 and cat.find(' '.join(toks[1:])) and not cat.find(raw_model):
+    if not brand_text and len(toks) > 1 and not cat.find(raw_model) and (
+            cat.find(' '.join(toks[1:])) or cat.is_brand(toks[0])):
         brand_text, raw_model = toks[0], ' '.join(toks[1:])
 
     candidates = [c for c in (raw.get('model_candidates') or []) if c]
@@ -295,7 +323,7 @@ def _resolve_line(raw, lo, cat, cap_overrides):
     elif not raw_model:
         part, source = '', 'blank'
     else:
-        part, source = _resolve_part(raw_model, candidates, cat)
+        part, source = _resolve_part(raw_model, candidates, cat, sheet_parts)
     if source in ('candidate', 'near', 'unknown') or raw.get('model_confidence') == 'low':
         yellow.append('part')
     sugg = []
@@ -325,7 +353,7 @@ def _resolve_line(raw, lo, cat, cap_overrides):
     }
 
 
-def _resolve_part(text, candidates, cat):
+def _resolve_part(text, candidates, cat, sheet_parts=()):
     fixed = ChecklistCorrection.lookup('chip_model', text)
     if fixed:
         e = cat.find(fixed)
@@ -337,6 +365,11 @@ def _resolve_part(text, candidates, cat):
         e = cat.find(c)
         if e:
             return e['part'], 'candidate'
+    # Not in the catalog yet, but spelled out in this sheet's header braces (a new chip).
+    for c in candidates:
+        hit = next((p for p in sheet_parts if fuzzy_key(p) == fuzzy_key(c)), None)
+        if hit:
+            return hit, 'candidate'
     near = cat.suggest(text, limit=1)
     if near:
         return norm(text), 'near'

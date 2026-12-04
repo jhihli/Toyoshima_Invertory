@@ -111,6 +111,26 @@ class BuildDraftTests(Cl2Fixture):
         self.assertEqual(d['pallet_id'], self.pallet.id)
         self.assertEqual(d['errors'], [])
 
+    def test_label_one_character_off_picks_the_pallet_yellow(self):
+        self.scan.transcription['label']['pallet_barcode'] = '05LP00083239-9'   # printed 06LP…
+        d = self.draft()
+        self.assertEqual(d['pallet_id'], self.pallet.id)
+        self.assertTrue(d['label']['pallet_near'])
+        self.assertTrue(any('one character' in w for w in d['warnings']))
+        self.scan.transcription['label']['pallet_barcode'] = '05LP00083230-9'   # two off: pick by hand
+        self.assertIsNone(self.draft()['pallet_id'])
+
+    def test_new_chip_spelled_in_the_header_is_taken_for_its_line_with_its_brand(self):
+        ChipBrand.objects.create(name='Intel')
+        t = self.scan.transcription
+        t['header_groups'][0]['items'].append({'text': 'INTEL SR3HG', 'confidence': 'low'})
+        t['lines'].append({'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'INTEL 5R3H6',
+                           'model_confidence': 'low', 'qty': 21, 'qty_confidence': 'high',
+                           'model_candidates': ['SR3HG']})
+        l = self.line(self.draft(), 8)
+        self.assertEqual((l['part'], l['brand'], l['part_source']), ('SR3HG', 'Intel', 'candidate'))
+        self.assertIn('part', l['yellow'])
+
     def test_mpns_match_ignoring_sp_prefix_and_near_names_are_yellow(self):
         d = self.draft()
         m = self.mpn(d, '841631-001')

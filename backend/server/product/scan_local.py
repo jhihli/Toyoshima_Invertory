@@ -51,6 +51,11 @@ PROMPTS = {
 _HAND_FOLD = str.maketrans({'I': '1', 'L': '1', 'S': '5', 'O': '0', 'Q': '0', 'D': '0',
                             'G': '6', 'B': '8', 'Z': '2'})
 CANDIDATE_MIN = 0.6
+# The barcode stickers are stuck over the brand column and often hide the first letter or
+# two of the part number; a reading that is a known part minus its start is a strong candidate.
+COVERED_MIN_LEN, COVERED_MAX, COVERED_SCORE = 6, 2, 0.95
+# The label sticker's printed vendor line, read as the brand of every line.
+STICKER_TEXT = {'MSFT'}
 
 
 def hand_key(s):
@@ -68,6 +73,8 @@ def candidates(text, known, limit=3):
         if not nk:
             continue
         r = 1.0 if nk == k else SequenceMatcher(None, k, nk).ratio()
+        if r < 1.0 and len(k) >= COVERED_MIN_LEN and 0 < len(nk) - len(k) <= COVERED_MAX and nk.endswith(k):
+            r = max(r, COVERED_SCORE)   # first letter(s) under a barcode sticker: 4B1G1646G… = K4B1G1646G…
         if r >= CANDIDATE_MIN:
             scored.append((r, name))
     scored.sort(key=lambda x: (-x[0], x[1]))
@@ -100,7 +107,7 @@ def parse_label(text):
 
 
 def parse_header(text, known):
-    groups = []
+    groups, by_board = [], {}
     for line in (text or '').splitlines():
         cells = _cells(line)
         if len(cells) < 2 or not cells[0] or cells[0].upper() == 'NONE':
@@ -109,7 +116,7 @@ def parse_header(text, known):
         items = []
         for raw in (cells[2].split(',') if len(cells) > 2 else []):
             t = ' '.join(raw.split())
-            if not t:
+            if not t or re.fullmatch(r'[\d\s.]+', t):     # "SLKM8 74": the count beside an item
                 continue
             if re.fullmatch(r'\d+(\.\d+)?\s*[GMT]B?', t, re.I) or len(t) <= 3:
                 items.append({'text': t, 'confidence': 'high'})      # 1G / 2G / AL as written
@@ -119,10 +126,36 @@ def parse_header(text, known):
                 items.append({'text': best[0], 'confidence': 'low'})  # 52Ka8 → SLKM8
             else:
                 items.append({'text': best[0] if best else t, 'confidence': 'high' if best else 'low'})
-        groups.append({'mpn_text': cells[0], 'mpn_confidence': 'low',
-                       'board_qty': qty, 'board_qty_confidence': 'high' if qty is not None else 'low',
-                       'items': items})
+        # The same board written twice (two batches with different chips): one board type,
+        # boards added up, items combined — a pallet holds each board type once.
+        board = re.sub(r'[^0-9A-Z]', '', cells[0].upper())
+        same = by_board.get(board)
+        if same is not None:
+            if qty is None or same['board_qty'] is None:
+                same['board_qty'], same['board_qty_confidence'] = (same['board_qty'] or qty), 'low'
+            else:
+                same['board_qty'] += qty
+            have = {hand_key(i['text']) for i in same['items']}
+            same['items'] += [i for i in items if hand_key(i['text']) not in have]
+            continue
+        g = {'mpn_text': cells[0], 'mpn_confidence': 'low',
+             'board_qty': qty, 'board_qty_confidence': 'high' if qty is not None else 'low',
+             'items': items}
+        by_board[board] = g
+        groups.append(g)
     return groups
+
+
+def header_parts(groups):
+    """Part numbers written in the header braces (not 1G / AL): the writer spells them out
+    there, often more clearly than in the table, so they count as known spellings."""
+    out = []
+    for g in groups:
+        for it in g.get('items') or []:
+            t = ' '.join((it.get('text') or '').split())
+            if len(t) > 3 and not re.fullmatch(r'\d+(\.\d+)?\s*[GMT]B?', t, re.I):
+                out.append(t.split(' ')[-1] if len(t.split(' ')[-1]) > 3 else t)   # "INTEL SR3HG" → SR3HG
+    return out
 
 
 def parse_table(text, column, known):
@@ -133,6 +166,8 @@ def parse_table(text, column, known):
             continue
         idx = _int(cells[0])
         brand, model = cells[1], ' '.join(cells[2].split())
+        if brand.upper() in STICKER_TEXT:      # the label sticker sits on the brand column
+            brand = ''
         if not model and re.search(r'\d', brand):        # "#4 | D9SFT |  | 143": part in the brand cell
             brand, model = '', ' '.join(brand.split())
         qty = _int(cells[3]) if len(cells) > 3 else None
@@ -166,12 +201,14 @@ def merge_lines(left, right):
 
 def transcription_from_regions(texts, known):
     """texts: {'label','header','left','right'} → raw model output per region."""
+    header = parse_header(texts.get('header'), known)
+    known = sorted(set(known) | set(header_parts(header)))
     left = parse_table(texts.get('left'), 'left', known)
     right = parse_table(texts.get('right'), 'right', known)
     lines, notes = merge_lines(left, right)
     return {
         'label': parse_label(texts.get('label')),
-        'header_groups': parse_header(texts.get('header'), known),
+        'header_groups': header,
         'lines': lines,
         'notes': '; '.join(notes),
     }

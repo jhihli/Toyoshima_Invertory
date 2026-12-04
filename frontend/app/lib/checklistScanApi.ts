@@ -56,6 +56,8 @@ export interface ScanDraft {
   label: {
     so_number: string; pallet_barcode: string; weight_text: string;
     weight: number | null; stored_weight: number | null; weight_mismatch: boolean;
+    /** The label was misread by one character; the pallet was picked from it (check it). */
+    pallet_near?: boolean;
   };
   mpns: DraftMpn[];
   missing_pallet_mpns: { mpn_id: number; name: string; board_qty: number | null }[];

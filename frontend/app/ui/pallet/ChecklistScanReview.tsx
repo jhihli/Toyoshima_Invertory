@@ -293,7 +293,7 @@ function PalletSection({ draft, readOnly, onPick }: { draft: ScanDraft; readOnly
       </span>}>
       <select value={draft.pallet_id ?? ''} disabled={readOnly}
         onChange={e => e.target.value && onPick(Number(e.target.value))}
-        style={{ ...fieldSty, width: '100%', background: draft.pallet_id ? 'var(--surface)' : RED }}>
+        style={{ ...fieldSty, width: '100%', background: !draft.pallet_id ? RED : l.pallet_near ? YELLOW : 'var(--surface)' }}>
         {!draft.pallet_id && <option value="">Pick the pallet…</option>}
         {draft.pallet_options.map(p => <option key={p.id} value={p.id}>{p.label} — {p.barcode}</option>)}
       </select>

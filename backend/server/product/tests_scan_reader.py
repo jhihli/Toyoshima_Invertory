@@ -258,5 +258,25 @@ class ScanLocalParsingTests(TestCase):
         g = self.sl.parse_header('X898568 | 212pcs | SLKM8, 1G\nB69640 |  | SLKM8', ['SLKM8'])
         self.assertEqual([(x['board_qty'], x['board_qty_confidence']) for x in g], [(212, 'high'), (None, 'low')])
 
+    def test_header_counts_beside_items_dropped_and_same_board_merged(self):
+        # Sheet of 05LP00092201-15: one board written twice, a count beside every item.
+        g = self.sl.parse_header('841631-001 | 95 | SLKM8, 74, INTEL SR3HG, 21, 1G, 95\n'
+                                 '841631-001 | 144 | SLKM8, ALTEPA EP4CE5F23, 144, 1G, 144',
+                                 ['SLKM8', 'EP4CE1SF23C9LN'])
+        self.assertEqual(len(g), 1)
+        self.assertEqual(g[0]['board_qty'], 239)
+        self.assertEqual([i['text'] for i in g[0]['items']], ['SLKM8', 'INTEL SR3HG', '1G', 'EP4CE1SF23C9LN'])
+
+    def test_sticker_covering_the_brand_column_and_first_letter(self):
+        got = self.sl.parse_table('#8 | MSFT | 4B161646G-BCKO | 75', 'left', ['K4B1G1646G-BCK0', 'D9SFT'])
+        self.assertEqual(got[0]['brand_text'], '')
+        self.assertEqual(got[0]['model_candidates'][0], 'K4B1G1646G-BCK0')
+
+    def test_header_spelling_is_a_candidate_for_the_table(self):
+        t = self.sl.transcription_from_regions({
+            'header': '841631-001 | 95 | SLKM8, INTEL SR3HG, 1G',
+            'left': '#3 | MSFT | INTEL 5R3H6 | 21', 'right': 'NONE', 'label': ''}, ['SLKM8'])
+        self.assertEqual(t['lines'][0]['model_candidates'][0], 'SR3HG')
+
     def test_label_missing_fields_is_low_confidence(self):
         self.assertEqual(self.sl.parse_label('WEIGHT: 731 LB')['confidence'], 'low')
