@@ -235,6 +235,14 @@ class ApplyDraftTests(Cl2Fixture):
         apply_draft(self.pallet, self.draft())
         self.assertEqual(Pallet.objects.get(pk=self.pallet.pk).in_weight_gross, Decimal('500'))
 
+    def test_board_name_inside_the_sheet_text_is_preselected(self):
+        # S05-000657: the sheet says 898568-001, the catalog has x898568
+        x898 = MPN.objects.create(name='x898568')
+        self.scan.transcription['header_groups'][3]['mpn_text'] = '898568-001'
+        m = self.mpn(self.draft(), '898568-001')
+        self.assertEqual((m['mpn_id'], m['match']), (x898.id, 'near'))
+        self.assertIn('mpn', m['yellow'])
+
     def test_new_mpn_is_created_with_its_chips_ticked(self):
         self.scan.transcription['header_groups'][3]['mpn_text'] = 'ZZ123456'
         d = self.draft()

@@ -5,6 +5,7 @@ import { Button, useToast } from '@/app/ui/components';
 import { apiErrorMessage } from '@/app/lib/api';
 import { scanApi, type ChecklistScan } from '@/app/lib/checklistScanApi';
 import ChecklistScanReview from './ChecklistScanReview';
+import { StatusCircle } from '@/app/ui/bids/ReadingStatus';
 import { ReadingLine, ReadingProgress, StatusBadge, isReading, useTick } from './ScanProgress';
 import type { Pallet } from '@/interface/IDatatable';
 
@@ -90,7 +91,7 @@ export default function ChecklistScans({ soId, pallets, onApplied }: {
       <input ref={inputRef} type="file" accept="image/*" multiple style={{ display: 'none' }}
         onChange={e => { upload(e.target.files); e.target.value = ''; }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Button variant="outline" icon={<CameraIcon />} onClick={() => inputRef.current?.click()}
+        <Button variant="outline" icon={uploading ? <StatusCircle tone="blue" spin size={16} /> : <CameraIcon />} onClick={() => inputRef.current?.click()}
           disabled={uploading} style={{ height: 40, fontSize: 13.5 }}>
           {uploadProgress ? `Uploading ${Math.min(uploadProgress.done + 1, uploadProgress.total)} / ${uploadProgress.total}…` : '上传清单 / Upload checklist'}
         </Button>

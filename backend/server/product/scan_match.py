@@ -50,12 +50,23 @@ def mpn_key(s):
     return fuzzy_key(_SP_PREFIX.sub('', s or ''))
 
 
+MIN_CONTAINED_LEN = 6
+CONTAINED_SCORE = 0.9
+
+
 def similarity(a, b):
-    """0..1 closeness of two MPN names, on their mpn keys (for near-match suggestions)."""
+    """0..1 closeness of two MPN names, on their mpn keys (for near-match suggestions).
+    One name inside the other — once leading letters are dropped — scores at least
+    CONTAINED_SCORE: the handwriting adds or drops a revision suffix and an 'X' prefix
+    (898568-001 ↔ x898568). Still only a near match: the owner confirms it."""
     ka, kb = mpn_key(a), mpn_key(b)
     if not ka or not kb:
         return 0.0
-    return SequenceMatcher(None, ka, kb).ratio()
+    ratio = SequenceMatcher(None, ka, kb).ratio()
+    short, long_ = sorted((ka.lstrip('ABCDEFGHIJKLMNOPQRSTUVWXYZ'), kb.lstrip('ABCDEFGHIJKLMNOPQRSTUVWXYZ')), key=len)
+    if len(short) >= MIN_CONTAINED_LEN and short in long_:
+        return max(ratio, CONTAINED_SCORE)
+    return ratio
 
 
 _CAPACITY = re.compile(r'^\s*(\d+(?:\.\d+)?)\s*([GMT])\s*B?\s*$', re.I)

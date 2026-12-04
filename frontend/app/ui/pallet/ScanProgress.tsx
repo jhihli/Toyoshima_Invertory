@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Badge } from '@/app/ui/components';
 import type { ChecklistScan } from '@/app/lib/checklistScanApi';
+import { StatusCircle } from '@/app/ui/bids/ReadingStatus';
 
 /**
  * Progress of checklist photos being read by the office GPU server (image-analyzer).
@@ -10,6 +11,8 @@ import type { ChecklistScan } from '@/app/lib/checklistScanApi';
  */
 
 const DEFAULT_SECONDS_PER_IMAGE = 25;
+const TONE = { blue: '#1a5f8b', amber: '#a56b1f', red: '#a8402b' } as const;
+const lineStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6 };
 
 /** Re-render every second while `active` (for the elapsed-time clocks). */
 export function useTick(active: boolean) {
@@ -55,13 +58,20 @@ export function StatusBadge({ s }: { s: ChecklistScan }) {
 export function ReadingLine({ s }: { s: ChecklistScan }) {
   if (s.status !== 'processing') return null;
   if (s.is_stale) {
-    return <span style={{ color: 'var(--err)' }}>Not finished after 35 min — the office reader may be off. Retry it.</span>;
+    return (
+      <span style={{ ...lineStyle, color: TONE.red }}>
+        <StatusCircle tone="red" spin={false} size={15} />
+        Not finished after 35 min — the office reader may be off. Retry it.
+      </span>
+    );
   }
   const q = s.queue;
   const spi = q?.seconds_per_image || DEFAULT_SECONDS_PER_IMAGE;
   const t = clock(elapsed(s));
   let detail: string;
+  let tone: 'blue' | 'amber' = 'blue';
   if (q?.status === 'waiting') {
+    tone = 'amber';
     detail = /training/i.test(q.wait_reason || '')
       ? 'GPU busy (training) — waiting in line, starts automatically'
       : 'Reader temporarily unavailable — retrying automatically';
@@ -72,7 +82,12 @@ export function ReadingLine({ s }: { s: ChecklistScan }) {
   } else {
     detail = elapsed(s) < 20 ? 'sending to the reader…' : 'reading…';
   }
-  return <span>{t} · {detail}</span>;
+  return (
+    <span style={{ ...lineStyle, color: TONE[tone] }}>
+      <StatusCircle tone={tone} spin size={15} />
+      {t} · {detail}
+    </span>
+  );
 }
 
 /** Bar above the list: upload progress, then reading progress of the open scans. */
@@ -99,7 +114,7 @@ export function ReadingProgress({ scans, upload }: {
   return (
     <div style={{ marginTop: 10 }} aria-live="polite">
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '2px 8px', fontSize: 12, color: 'var(--ink-3)', marginBottom: 4 }}>
-        <span>{label}</span>
+        <span style={lineStyle}><StatusCircle tone="blue" spin size={14} />{label}</span>
         {!upload && <span style={{ color: 'var(--ink-4)' }}>You can leave this page — reading continues.</span>}
       </div>
       <div style={{ height: 6, borderRadius: 3, background: 'var(--hair)', overflow: 'hidden' }}>

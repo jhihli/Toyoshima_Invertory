@@ -53,6 +53,13 @@ class ScanMatchTests(SimpleTestCase):
         self.assertGreater(similarity('1A42B2W00-600-G', '1A4262W00-600-G'), 0.9)
         self.assertLess(similarity('X898568', '841631-001'), 0.5)
 
+    def test_similarity_treats_a_contained_name_as_near(self):
+        # sheet adds a revision suffix and drops/keeps the X prefix: still the same board
+        self.assertGreaterEqual(similarity('898568-001', 'x898568'), 0.9)
+        self.assertGreaterEqual(similarity('X898568-001', 'x898568'), 0.9)
+        self.assertLess(similarity('8985', 'x898568'), 0.8)           # too short to count
+        self.assertLess(similarity('B600GG1', 'B600GG5'), 0.9)
+
     def test_parse_weight(self):
         self.assertEqual(parse_weight('575 LB'), 575)
         self.assertEqual(parse_weight('1,060 lb'), 1060)
