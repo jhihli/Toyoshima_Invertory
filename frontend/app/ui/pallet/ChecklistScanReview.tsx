@@ -377,7 +377,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
       <div style={{ fontSize: 11, color: 'var(--ink-4)', lineHeight: 1.45 }}>
         {m.skip
           ? 'Skipped: confirming will not add this board type or its board count to the pallet, and adds none of its chips. The checklist lines are still saved.'
-          : 'Tick only if this note is not a board on this pallet (e.g. a remark, or a board type you will add by hand).'}
+          : 'MPN 正确就不要勾。只有这行手写不是这个栈板上的板子时才勾 · Leave unticked when the MPN is right.'}
       </div>
     </div>
   );
@@ -515,9 +515,9 @@ function CheckSection({ check }: { check: ScanCheck }) {
     error: { tone: 'err' as const, text: check.error || 'This draft cannot be applied as it is.' },
   }[check.status];
   return (
-    <Section title="对账 Reconciliation" extra={<>
+    <Section title="数量核对 · Count check" extra={<>
       <Badge tone={head.tone}>{head.text}</Badge>
-      <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>Boards × chips per board should equal the chips counted on the lines.</span>
+      <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>板数 × 每块板的芯片数，应等于清单上的数量 · Boards × chips per board = chips on the lines</span>
     </>}>
       <div className="table-scroll">
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, minWidth: 320 }}>
