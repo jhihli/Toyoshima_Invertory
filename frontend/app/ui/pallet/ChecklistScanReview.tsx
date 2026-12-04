@@ -135,7 +135,13 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
     try {
       const s = await scanApi.confirm(scanId, draft);
       const r = s.result ?? {};
-      toast(`Saved: ${r.filled ?? 0} filled, ${r.created ?? 0} added, ${r.replaced ?? 0} replaced, ${r.deleted ?? 0} deleted`);
+      // Plain words, only what happened (the toast picks its colour from the text: no "deleted").
+      const did = [
+        r.filled && `填入 ${r.filled} 行`, r.created && `新增 ${r.created} 行`, r.replaced && `覆盖 ${r.replaced} 行`,
+        r.deleted && `清掉 ${r.deleted} 张空白标签`, r.pallet_mpns_created && `加入板型 ${r.pallet_mpns_created} 个`,
+        r.pallet_mpns_updated && `更新板数 ${r.pallet_mpns_updated} 个`,
+      ].filter(Boolean);
+      toast(did.length ? `已保存：${did.join("，")}` : "已保存（没有变动）");
       onConfirmed();
     } catch (e) {
       setError(apiErrorMessage(e) || 'Confirm failed.');
