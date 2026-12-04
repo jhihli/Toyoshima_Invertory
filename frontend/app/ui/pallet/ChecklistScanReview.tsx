@@ -232,21 +232,19 @@ function Section({ title, children, extra }: { title: string; children: React.Re
 function PalletSection({ draft, readOnly, onPick }: { draft: ScanDraft; readOnly: boolean; onPick: (id: number) => void }) {
   const l = draft.label;
   return (
-    <Section title="Pallet">
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-        <select value={draft.pallet_id ?? ''} disabled={readOnly}
-          onChange={e => e.target.value && onPick(Number(e.target.value))}
-          style={{ ...fieldSty, minWidth: 220, background: draft.pallet_id ? 'var(--surface)' : RED }}>
-          {!draft.pallet_id && <option value="">Pick the pallet…</option>}
-          {draft.pallet_options.map(p => <option key={p.id} value={p.id}>{p.label} — {p.barcode}</option>)}
-        </select>
-        <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
-          Label: <b className="mono">{l.so_number || '—'}</b> · <b className="mono">{l.pallet_barcode || '—'}</b> ·{' '}
-          <span style={l.weight_mismatch ? { background: YELLOW, padding: '1px 4px', borderRadius: 3 } : undefined}>
-            {l.weight_text || '—'}{l.weight_mismatch && l.stored_weight != null ? ` (stored ${l.stored_weight} lb — not changed)` : ''}
-          </span>
+    <Section title="Pallet" extra={
+      <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+        Label: <b className="mono">{l.so_number || '—'}</b> · <b className="mono">{l.pallet_barcode || '—'}</b> ·{' '}
+        <span style={l.weight_mismatch ? { background: YELLOW, padding: '1px 4px', borderRadius: 3 } : undefined}>
+          {l.weight_text || '—'}{l.weight_mismatch && l.stored_weight != null ? ` (stored ${l.stored_weight} lb — not changed)` : ''}
         </span>
-      </div>
+      </span>}>
+      <select value={draft.pallet_id ?? ''} disabled={readOnly}
+        onChange={e => e.target.value && onPick(Number(e.target.value))}
+        style={{ ...fieldSty, width: '100%', background: draft.pallet_id ? 'var(--surface)' : RED }}>
+        {!draft.pallet_id && <option value="">Pick the pallet…</option>}
+        {draft.pallet_options.map(p => <option key={p.id} value={p.id}>{p.label} — {p.barcode}</option>)}
+      </select>
     </Section>
   );
 }
@@ -363,7 +361,18 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
 }
 
 const ACTION_TEXT: Record<DraftLine['action'], string> = {
-  fill: 'fill in', same: 'already there', conflict: 'differs', create: 'add new', flag: 'not applied',
+  fill: '填入空白标签', same: '已存过，不变', conflict: '和系统里的不同', create: '新增一行', flag: '不会存入',
+};
+/** Hover text: what Confirm does with the line. */
+const ACTION_HINT: Record<DraftLine['action'], string> = {
+  fill: 'This sticker was printed but empty in the system — Confirm writes this part and qty into it.',
+  same: 'The system already has exactly this on the sticker — nothing changes.',
+  conflict: 'The system already has something different on this sticker — choose which one to keep below.',
+  create: 'No such sticker in the system yet — Confirm adds it as a new line.',
+  flag: 'This line cannot be saved as it is — see the red note.',
+};
+const CAPACITY_SOURCE: Record<string, string> = {
+  catalog: '型号库', dictionary: '对照表', decoded: '从型号推算', owner: '手动选择',
 };
 
 function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
@@ -379,7 +388,7 @@ function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {!isMobile && draft.lines.length > 0 && (
           <div style={{ ...LINE_GRID, fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 6px 4px' }}>
-            <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span><span>Result</span>
+            <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span><span>确认后</span>
           </div>
         )}
         {draft.lines.map((l, i) => (
@@ -441,8 +450,8 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
           </select>
         </label>
         <div style={{ fontSize: 12, color: red ? 'var(--err)' : 'var(--ink-3)', alignSelf: 'center', lineHeight: 1.3 }}>
-          <b style={{ fontWeight: 600 }}>{ACTION_TEXT[l.action]}</b>
-          {l.capacity_source && l.capacity && <div style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{l.capacity} via {l.capacity_source}</div>}
+          <b style={{ fontWeight: 600, cursor: 'help' }} title={ACTION_HINT[l.action]}>{ACTION_TEXT[l.action]}</b>
+          {l.capacity_source && l.capacity && <div style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{l.capacity} 来自{CAPACITY_SOURCE[l.capacity_source] ?? l.capacity_source}</div>}
         </div>
       </div>
       {!y('part') && l.raw_model && l.raw_model !== l.part && (
@@ -554,7 +563,7 @@ const miniLabel: React.CSSProperties = { display: 'block', fontSize: 11, color: 
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
 const LINE_GRID: React.CSSProperties = {
-  display: 'grid', gap: 8, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 76px 80px 110px',
+  display: 'grid', gap: 8, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 76px 80px 112px',
 };
 
 /** Full-screen photo: fit to screen, or 1.5× / 2× / 3× to compare the handwriting; drag-scroll, rotate. */
