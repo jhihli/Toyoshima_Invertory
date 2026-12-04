@@ -1,5 +1,6 @@
 'use client';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Modal, Button, Badge, useToast } from '@/app/ui/components';
 import { apiErrorMessage, apiGet } from '@/app/lib/api';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
@@ -77,8 +78,7 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
   const [check, setCheck] = useState<ScanCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [photoOpen, setPhotoOpen] = useState(true);
-  const [zoom, setZoom] = useState(false);
+  const [viewer, setViewer] = useState(false);
   const [mpnOptions, setMpnOptions] = useState<MpnOption[]>([]);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readOnly = scan?.status !== 'ready';
@@ -96,8 +96,6 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
       .catch(() => {});
     return () => { alive = false; };
   }, [scanId]);
-
-  useEffect(() => { if (isMobile) setPhotoOpen(false); }, [isMobile]);
 
   /** A choice changed in the draft: keep it locally, refresh the reconciliation. */
   const choose = (mutate: (d: ScanDraft) => void) => {
@@ -180,33 +178,36 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
         <div style={{ padding: 24, color: error ? 'var(--err)' : 'var(--ink-4)' }}>{error || 'Loading…'}</div>
       ) : (
         <div style={{
-          display: 'grid', gap: isMobile ? 14 : 20, alignItems: 'start',
-          gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : 'minmax(0,5fr) minmax(0,7fr)',
+          display: 'grid', gap: isMobile ? 10 : 18, alignItems: 'start',
+          gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : '220px minmax(0,1fr)',
         }}>
-          {/* Photo */}
-          <div style={isMobile ? undefined : { position: 'sticky', top: 0 }}>
-            {isMobile && (
-              <button onClick={() => setPhotoOpen(v => !v)} style={{ ...plainBtn, marginBottom: 6 }}>
-                {photoOpen ? 'Hide photo ▲' : 'Show photo ▼'}
-              </button>
-            )}
-            {(photoOpen || !isMobile) && scan?.image_url && (
-              <div onClick={() => setZoom(z => !z)} style={{
-                border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface-2)',
-                overflow: 'auto', maxHeight: isMobile ? '55vh' : 'calc(100vh - 250px)', cursor: zoom ? 'zoom-out' : 'zoom-in',
+          {/* Photo: small by default, opens full screen to zoom */}
+          {scan?.image_url && (
+            <div style={isMobile ? { display: 'flex', alignItems: 'center', gap: 10 } : { position: 'sticky', top: 0 }}>
+              <button onClick={() => setViewer(true)} title="放大 / Enlarge" style={{
+                position: 'relative', display: 'block', padding: 0, border: '1px solid var(--hair)', borderRadius: 4,
+                background: 'var(--surface-2)', cursor: 'zoom-in', overflow: 'hidden',
+                width: isMobile ? 72 : '100%', height: isMobile ? 90 : 290,
               }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={scan.image_url} alt="Checklist sheet"
-                  style={zoom ? { width: '200%', maxWidth: 'none', display: 'block' } : { width: '100%', display: 'block' }} />
+                  style={{ width: '100%', height: '100%', objectFit: isMobile ? 'cover' : 'contain', display: 'block' }} />
+                {!isMobile && (
+                  <span style={{
+                    position: 'absolute', right: 6, bottom: 6, padding: '3px 8px', borderRadius: 3,
+                    background: 'rgba(26,25,23,0.72)', color: '#fff', fontSize: 11.5,
+                  }}>🔍 放大 Enlarge</span>
+                )}
+              </button>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: isMobile ? 0 : 6, lineHeight: 1.5 }}>
+                {isMobile ? '点图放大 · Tap to enlarge' : '点图片全屏放大，可再放大到 2× / 3× 对照手写。'}
               </div>
-            )}
-            {(photoOpen || !isMobile) && (
-              <div style={{ fontSize: 11, color: 'var(--ink-4)', marginTop: 4 }}>Tap the photo to zoom.</div>
-            )}
-          </div>
+            </div>
+          )}
+          {viewer && scan?.image_url && <PhotoViewer src={scan.image_url} onClose={() => setViewer(false)} />}
 
           {/* Draft */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
+          <div className="scan-review" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
             {error && <Banner tone="red">{error}</Banner>}
             {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
             {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
@@ -237,11 +238,11 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
 function Section({ title, children, extra }: { title: string; children: React.ReactNode; extra?: React.ReactNode }) {
   return (
     <div style={{ border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '10px 12px', borderBottom: '1px solid var(--hair)' }}>
-        <span style={{ fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>{title}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 10px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
+        <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>{title}</span>
         {extra}
       </div>
-      <div style={{ padding: 12 }}>{children}</div>
+      <div style={{ padding: '8px 10px' }}>{children}</div>
     </div>
   );
 }
@@ -306,8 +307,8 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
   const additions = m.chips.filter(c => !c.exists);
   const existing = m.chips.filter(c => c.exists);
   return (
-    <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 10, opacity: m.skip ? 0.55 : 1 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 130px', gap: 10, alignItems: 'end' }}>
+    <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 8, opacity: m.skip ? 0.55 : 1 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 96px', gap: 8, alignItems: 'end' }}>
         <label style={{ display: 'block', minWidth: 0 }}>
           <span style={miniLabel}>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b>
             {m.match === 'near' && ' · close match, check it'}{m.match === 'new' && ' · not found — new MPN'}</span>
@@ -375,7 +376,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
         </div>
       ))}
       {m.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: 4 }}>{n}</div>)}
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, color: 'var(--ink-3)', minHeight: 32 }}>
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)', minHeight: isMobile ? 32 : 22 }}>
         <input type="checkbox" checked={m.skip} disabled={readOnly} style={checkSty} onChange={e => onChoose(x => { x.skip = e.target.checked; })} />
         Leave this board type out
       </label>
@@ -397,7 +398,12 @@ function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
       <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>
         {Object.entries(counts).map(([k, n]) => `${n} ${ACTION_TEXT[k as DraftLine['action']]}`).join(' · ')}
       </span>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
+        {!isMobile && draft.lines.length > 0 && (
+          <div style={{ ...LINE_GRID, fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 6px 4px' }}>
+            <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span><span>Result</span>
+          </div>
+        )}
         {draft.lines.map((l, i) => (
           <LineRow key={`${l.index}-${i}`} l={l} readOnly={readOnly} isMobile={isMobile} classes={draft.capacity_classes}
             onChoose={fn => onChoose(d => fn(d.lines[i]))}
@@ -426,30 +432,29 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
   const editable = !readOnly && l.index != null;
   return (
     <div style={{
-      border: `1px solid ${red ? RED_LINE : l.action === 'conflict' ? YELLOW_LINE : 'var(--hair)'}`,
-      background: red ? RED : 'transparent', borderRadius: 4, padding: 8,
+      borderTop: `1px solid ${red ? RED_LINE : l.action === 'conflict' ? YELLOW_LINE : 'var(--hair)'}`,
+      background: red ? RED : 'transparent', padding: isMobile ? '8px 4px' : '5px 6px',
     }}>
-      <div style={{ display: 'grid', gap: 8, alignItems: 'end',
-        gridTemplateColumns: isMobile ? '52px minmax(0,1fr) 84px' : '52px minmax(0,1.6fr) 90px 92px minmax(0,1fr)' }}>
+      <div style={isMobile ? { display: 'grid', gap: 8, alignItems: 'end', gridTemplateColumns: '40px minmax(0,1fr) 84px' } : LINE_GRID}>
         <div>
-          <span style={miniLabel}>#</span>
-          <div className="mono" style={{ fontSize: 16, fontWeight: 600, padding: '8px 0', background: y('index') ? YELLOW : undefined }}>{l.index ?? '?'}</div>
+          {isMobile && <span style={miniLabel}>#</span>}
+          <div className="mono" style={{ fontSize: 13.5, fontWeight: 600, background: y('index') ? YELLOW : undefined }}>{l.index ?? '?'}</div>
         </div>
         <label style={{ minWidth: 0 }}>
-          <span style={miniLabel}>{l.brand ? `${l.brand} · ` : ''}part{l.raw_model && l.raw_model !== l.part ? ` (read “${l.raw_model}”)` : ''}</span>
+          {isMobile && <span style={miniLabel}>{l.brand ? `${l.brand} · ` : ''}part</span>}
           <input list={listId} value={part} disabled={!editable} onChange={e => setPart(e.target.value.toUpperCase())}
             onBlur={commitPart} onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
             className="mono" style={{ ...fieldSty, width: '100%', background: y('part') ? YELLOW : 'var(--surface)' }} />
           <datalist id={listId}>{l.candidates.map(c => <option key={c} value={c} />)}</datalist>
         </label>
         <label>
-          <span style={miniLabel}>Qty</span>
+          {isMobile && <span style={miniLabel}>Qty</span>}
           <input inputMode="numeric" value={qty} disabled={!editable} onChange={e => setQty(e.target.value.replace(/[^\d]/g, ''))}
             onBlur={commitQty} onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
             style={{ ...fieldSty, width: '100%', textAlign: 'right', background: y('qty') ? YELLOW : 'var(--surface)' }} />
         </label>
         <label style={isMobile ? { gridColumn: '1 / span 2' } : undefined}>
-          <span style={miniLabel}>Memory</span>
+          {isMobile && <span style={miniLabel}>Memory</span>}
           <select value={l.capacity ?? ''} disabled={!editable || !l.part}
             onChange={e => onOverride({ capacity: { [l.part]: e.target.value } })}
             style={{ ...fieldSty, width: '100%', background: y('capacity') ? YELLOW : 'var(--surface)' }}>
@@ -457,12 +462,15 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
             {capChoices.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <div style={{ fontSize: 12, color: red ? 'var(--err)' : 'var(--ink-3)', alignSelf: 'center', ...(isMobile ? {} : {}) }}>
-          <b>{ACTION_TEXT[l.action]}</b>
-          {l.capacity_source && l.capacity && <div style={{ fontSize: 11, color: 'var(--ink-4)' }}>{l.capacity} via {l.capacity_source}</div>}
+        <div style={{ fontSize: 12, color: red ? 'var(--err)' : 'var(--ink-3)', alignSelf: 'center', lineHeight: 1.3 }}>
+          <b style={{ fontWeight: 600 }}>{ACTION_TEXT[l.action]}</b>
+          {l.capacity_source && l.capacity && <div style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{l.capacity} via {l.capacity_source}</div>}
         </div>
       </div>
-      <Why items={lineWhy(l)} />
+      {!y('part') && l.raw_model && l.raw_model !== l.part && (
+        <div style={{ fontSize: 11, color: 'var(--ink-4)', marginTop: 3, paddingLeft: isMobile ? 0 : 44 }}>read “{l.raw_model}”{l.brand ? ` · ${l.brand}` : ''}</div>
+      )}
+      <div style={{ paddingLeft: isMobile ? 0 : 44 }}><Why items={lineWhy(l)} /></div>
       {l.flag && <div style={{ fontSize: 12, color: 'var(--err)', marginTop: 6 }}>{l.flag}</div>}
       {l.action === 'conflict' && l.existing && (
         <div style={{ marginTop: 8, padding: 8, background: YELLOW, borderRadius: 3, fontSize: 12.5 }}>
@@ -510,7 +518,7 @@ function CheckSection({ check }: { check: ScanCheck }) {
   return (
     <Section title="Reconciliation" extra={<Badge tone={head.tone}>{head.text}</Badge>}>
       <div className="table-scroll">
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 320 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, minWidth: 320 }}>
           <thead>
             <tr style={{ color: 'var(--ink-3)', fontSize: 11, textAlign: 'left' }}>
               <th style={cell}>Slot</th><th style={{ ...cell, textAlign: 'right' }}>Boards say</th>
@@ -548,7 +556,7 @@ function CheckSection({ check }: { check: ScanCheck }) {
 function Banner({ tone, children }: { tone: 'red' | 'yellow' | 'neutral'; children: React.ReactNode }) {
   const c = tone === 'red' ? { bg: RED, b: RED_LINE, fg: '#a8402b' } : tone === 'yellow' ? { bg: YELLOW, b: YELLOW_LINE, fg: '#7a5a1f' }
     : { bg: 'var(--surface-2)', b: 'var(--hair)', fg: 'var(--ink-3)' };
-  return <div style={{ padding: '8px 12px', background: c.bg, border: `1px solid ${c.b}`, borderRadius: 4, color: c.fg, fontSize: 13 }}>{children}</div>;
+  return <div style={{ padding: '8px 12px', background: c.bg, border: `1px solid ${c.b}`, borderRadius: 4, color: c.fg, fontSize: 12.5 }}>{children}</div>;
 }
 
 function Radio({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: () => void; children: React.ReactNode }) {
@@ -568,5 +576,48 @@ const fieldSty: React.CSSProperties = {
 const miniLabel: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--ink-4)', marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
-const cell: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--hair)' };
-const plainBtn: React.CSSProperties = { background: 'none', border: '1px solid var(--hair-strong)', borderRadius: 3, padding: '8px 12px', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer', color: 'var(--ink-2)', minHeight: 40 };
+const cell: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid var(--hair)' };
+const LINE_GRID: React.CSSProperties = {
+  display: 'grid', gap: 8, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 76px 80px 110px',
+};
+
+/** Full-screen photo: fit to screen, or 1.5× / 2× / 3× to compare the handwriting; drag-scroll, rotate. */
+function PhotoViewer({ src, onClose }: { src: string; onClose: () => void }) {
+  const [scale, setScale] = useState(0);         // 0 = fit the screen
+  const [rot, setRot] = useState(0);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [onClose]);
+  const btn = (on: boolean): React.CSSProperties => ({
+    height: 34, minWidth: 44, padding: '0 10px', borderRadius: 4, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit',
+    border: '1px solid rgba(255,255,255,0.25)', background: on ? '#fff' : 'transparent', color: on ? '#1a1917' : '#fff',
+  });
+  return createPortal(
+    <div onClick={e => e.stopPropagation()} style={{
+      position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(16,16,15,0.94)', display: 'flex', flexDirection: 'column',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '10px 12px', flexWrap: 'wrap' }}>
+        {([[0, '适合 Fit'], [1.5, '1.5×'], [2, '2×'], [3, '3×']] as const).map(([v, t]) => (
+          <button key={v} style={btn(scale === v)} onClick={() => setScale(v)}>{t}</button>
+        ))}
+        <button style={btn(false)} onClick={() => setRot(r => (r + 90) % 360)} title="Rotate">↻ 旋转</button>
+        <button style={{ ...btn(false), marginLeft: 'auto' }} onClick={onClose}>✕ 关闭 Close</button>
+      </div>
+      <div onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+        style={{ flex: 1, overflow: 'auto', display: 'flex', padding: 12 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="Checklist sheet" onClick={() => setScale(v => (v === 0 ? 2 : 0))}
+          style={{
+            margin: 'auto', display: 'block', transform: rot ? `rotate(${rot}deg)` : undefined,
+            cursor: scale === 0 ? 'zoom-in' : 'zoom-out',
+            ...(scale === 0
+              ? { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' as const }
+              : { width: `${scale * 100}%`, maxWidth: 'none' }),
+          }} />
+      </div>
+    </div>,
+    document.body,
+  );
+}
