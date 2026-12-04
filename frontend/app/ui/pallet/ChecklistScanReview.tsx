@@ -164,12 +164,6 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
         </button>
       )}
       Checklist photo #{scanId}
-      {scan?.image_url && (
-        <button onClick={() => setViewer(true)} style={{
-          height: 26, padding: '0 8px', fontSize: 11.5, fontFamily: 'inherit', fontWeight: 400, cursor: 'pointer',
-          border: '1px solid var(--hair-strong)', borderRadius: 3, background: 'var(--surface)', color: 'var(--ink-3)',
-        }}>🔍 放大 Enlarge</button>
-      )}
       {scan && scan.status !== 'ready' && <Badge tone={scan.status === 'confirmed' ? 'ok' : 'neutral'}>{scan.status}</Badge>}
     </span>
   );
@@ -197,16 +191,11 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
           {error && <Banner tone="red">{error}</Banner>}
           {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
           {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
-          {!readOnly && (draft.mpns.some(m => m.yellow.length) || draft.lines.some(l => l.yellow.length)) && (
-            <div style={{ fontSize: 12, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 14, height: 14, background: YELLOW, border: `1px solid ${YELLOW_LINE}`, borderRadius: 2, flexShrink: 0 }} />
-              Yellow = please check: the reader wasn&apos;t sure, or matched what it read to a known name. The reason is under each field.
-            </div>
-          )}
+          {check && <CheckSection check={check} />}
 
           <div style={{
             display: 'grid', gap: 10, alignItems: 'start',
-            gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr)',
+            gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : 'minmax(0,5fr) minmax(0,7fr)',
           }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
               <PalletSection draft={draft} readOnly={readOnly} onPick={id => rebuild({ pallet_id: id })} />
@@ -219,7 +208,6 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed }: {
               <RowsSection draft={draft} readOnly={readOnly} onChoose={choose} />
             </div>
           </div>
-          {check && <CheckSection check={check} />}
           {draft.notes && <Banner tone="neutral">Reader&apos;s notes: {draft.notes}</Banner>}
         </div>
       )}
@@ -497,50 +485,46 @@ function RowsSection({ draft, readOnly, onChoose }: {
   );
 }
 
+/** 数量核对: boards × chips per board vs the chips on the lines, one chip per slot. */
 function CheckSection({ check }: { check: ScanCheck }) {
   const head = {
-    ok: { tone: 'ok' as const, text: 'Adds up: every chip slot matches its boards.' },
-    mismatch: { tone: 'err' as const, text: "Doesn't add up — check the red rows (you may still confirm)." },
-    incomplete: { tone: 'warn' as const, text: 'Some lines have no part or qty yet.' },
-    none: { tone: 'neutral' as const, text: 'Nothing to check yet.' },
-    error: { tone: 'err' as const, text: check.error || 'This draft cannot be applied as it is.' },
+    ok: { fg: 'var(--accent-2)', text: '✓ 全部对上 · Adds up' },
+    mismatch: { fg: '#a8402b', text: '✕ 有数量对不上 · Doesn’t add up (you may still confirm)' },
+    incomplete: { fg: '#7a5a1f', text: '部分行还没有零件或数量 · Some lines are incomplete' },
+    none: { fg: 'var(--ink-4)', text: '还没有可核对的 · Nothing to check yet' },
+    error: { fg: '#a8402b', text: check.error || 'This draft cannot be applied as it is.' },
   }[check.status];
+  const slots = check.slots.filter(s => s.status !== 'absent');
+  const bad = check.status === 'mismatch' || check.status === 'error';
   return (
-    <Section title="数量核对 · Count check" extra={<>
-      <Badge tone={head.tone}>{head.text}</Badge>
-      <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>板数 × 每块板的芯片数，应等于清单上的数量 · Boards × chips per board = chips on the lines</span>
-    </>}>
-      <div className="table-scroll">
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, minWidth: 320 }}>
-          <thead>
-            <tr style={{ color: 'var(--ink-3)', fontSize: 11, textAlign: 'left' }}>
-              <th style={cell}>Slot</th><th style={{ ...cell, textAlign: 'right' }}>Boards say</th>
-              <th style={{ ...cell, textAlign: 'right' }}>Lines say</th><th style={{ ...cell, textAlign: 'right' }} />
-            </tr>
-          </thead>
-          <tbody>
-            {check.slots.filter(s => s.status !== 'absent').map(s => (
-              <tr key={s.label} style={{ background: s.status === 'mismatch' ? RED : undefined }}>
-                <td style={cell}>
-                  <b>{s.label}</b>
-                  {s.parts.length > 1 && <div style={{ fontSize: 11, color: 'var(--ink-4)' }}>{s.parts.map(p => `${p.chip_mpn} ${p.qty}`).join(' + ')}</div>}
-                </td>
-                <td style={{ ...cell, textAlign: 'right' }} className="num">{s.expected}</td>
-                <td style={{ ...cell, textAlign: 'right' }} className="num">{s.actual}</td>
-                <td style={{ ...cell, textAlign: 'right', fontWeight: 700, color: s.status === 'ok' ? 'var(--accent-2)' : 'var(--err)' }}>
-                  {s.status === 'ok' ? '✓' : (s.diff > 0 ? `+${s.diff}` : s.diff)}
-                </td>
-              </tr>
-            ))}
-            {check.unmatched.map((u, i) => (
-              <tr key={`u${i}`} style={{ background: RED }}>
-                <td style={cell} colSpan={4}><b className="mono">{u.model}</b> × {u.qty} — on no board of this pallet (tick its chip addition, or fix the part)</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Section>
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', padding: '7px 10px', borderRadius: 4,
+      border: `1px solid ${bad ? RED_LINE : 'var(--hair)'}`, background: bad ? RED : 'var(--surface-2)',
+    }} title="板数 × 每块板的芯片数，应等于清单上的数量 · Boards × chips per board = chips on the lines">
+      <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>
+        数量核对 · Count check
+      </span>
+      <span style={{ fontSize: 12, fontWeight: 600, color: head.fg }}>{head.text}</span>
+      {slots.map(s => {
+        const ok = s.status === 'ok';
+        return (
+          <span key={s.label} title={s.parts.length > 1 ? s.parts.map(p => `${p.chip_mpn} ${p.qty}`).join(' + ') : undefined}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 8px', borderRadius: 3, fontSize: 12,
+              border: `1px solid ${ok ? 'var(--hair)' : RED_LINE}`, background: ok ? 'var(--surface)' : '#fff',
+            }}>
+            <b className="mono" style={{ fontWeight: 600 }}>{s.label}</b>
+            <span className="num" style={{ color: 'var(--ink-3)' }}>板 {s.expected} · 单 {s.actual}</span>
+            <b style={{ color: ok ? 'var(--accent-2)' : 'var(--err)' }}>{ok ? '✓' : (s.diff > 0 ? `+${s.diff}` : s.diff)}</b>
+          </span>
+        );
+      })}
+      {check.unmatched.map((u, i) => (
+        <div key={`u${i}`} style={{ flexBasis: '100%', fontSize: 12, color: '#a8402b' }}>
+          <b className="mono">{u.model}</b> × {u.qty} — on no board of this pallet (fix the part, or pick the right board type)
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -569,7 +553,6 @@ const fieldSty: React.CSSProperties = {
 const miniLabel: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--ink-4)', marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
-const cell: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid var(--hair)' };
 const LINE_GRID: React.CSSProperties = {
   display: 'grid', gap: 8, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 76px 80px 110px',
 };
