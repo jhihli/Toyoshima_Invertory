@@ -366,6 +366,20 @@ class ApiTests(StockFixture):
         self.assertEqual(b['log'][-1]['level'], 'error')
         self.assertIn('网络或 office 服务器问题', b['log'][-1]['msg'])
 
+    def test_ship_needs_only_the_pickup_date(self):
+        r = self.client.post('/product/bids/', {'name': 'X'}, format='json')
+        bid_id = r.json()['id']
+        d = self.client.post(f'/product/bids/{bid_id}/draft/', {'draft': {'lines': [
+            {'mpn_text': 'SLKM8', 'qty': 5}]}}, format='json').json()['draft']
+        self.client.post(f'/product/bids/{bid_id}/confirm/', {'draft': d}, format='json')
+        r = self.client.post(f'/product/bids/{bid_id}/ship/', {'shipped_date': '', 'buyer': '', 'po_number': ''},
+                             format='json')
+        self.assertEqual(r.status_code, 400)                       # no pick-up date
+        r = self.client.post(f'/product/bids/{bid_id}/ship/', {'shipped_date': '2026-12-05', 'buyer': '', 'po_number': ''},
+                             format='json')
+        self.assertEqual((r.status_code, r.json()['status'], r.json()['buyer'], r.json()['po_number']),
+                         (200, 'shipped', '', ''))
+
     def test_manual_bid_and_permissions(self):
         r = self.client.post('/product/bids/', {'name': 'By hand'}, format='json')
         self.assertEqual((r.status_code, r.json()['status']), (201, 'ready'))

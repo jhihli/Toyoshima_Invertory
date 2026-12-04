@@ -751,12 +751,12 @@ function ShipModal({ open, bid, onClose, onShip }: {
     <Modal open={open} onClose={onClose} title="出货 · Buyer picked up" width={440}
       footer={<>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={!date} onClick={() => onShip({ shipped_date: date, buyer, po_number: po })}>Mark shipped</Button>
+        <Button variant="primary" disabled={!date} title={date ? undefined : '请先填提货日期'} onClick={() => onShip({ shipped_date: date, buyer, po_number: po })}>Mark shipped</Button>
       </>}>
       <div style={{ display: 'grid', gap: 14 }}>
-        <Field label="Pick-up date"><Input type="date" value={date} onChange={setDate} /></Field>
-        <Field label="Buyer"><Input value={buyer} onChange={setBuyer} /></Field>
-        <Field label="PO #"><Input value={po} onChange={setPo} /></Field>
+        <Field label={<>提货日期 Pick-up date <span style={{ color: 'var(--err)' }}>*</span></>}><Input type="date" value={date} onChange={setDate} /></Field>
+        <Field label="买家 Buyer（选填 optional）"><Input value={buyer} onChange={setBuyer} placeholder="可以留空" /></Field>
+        <Field label="PO #（选填 optional）"><Input value={po} onChange={setPo} placeholder="可以留空" /></Field>
         <div style={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.5 }}>
           The chips already left stock when the bid was confirmed. After this the bid is final and can no longer be released.
         </div>
