@@ -370,15 +370,6 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
         </div>
       ))}
       {m.notes.map((n, i) => <div key={i} style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: 4 }}>{n}</div>)}
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)', minHeight: isMobile ? 32 : 22 }}>
-        <input type="checkbox" checked={m.skip} disabled={readOnly} style={checkSty} onChange={e => onChoose(x => { x.skip = e.target.checked; })} />
-        不加入这个板型 · Skip this board type
-      </label>
-      <div style={{ fontSize: 11, color: 'var(--ink-4)', lineHeight: 1.45 }}>
-        {m.skip
-          ? 'Skipped: confirming will not add this board type or its board count to the pallet, and adds none of its chips. The checklist lines are still saved.'
-          : 'MPN 正确就不要勾。只有这行手写不是这个栈板上的板子时才勾 · Leave unticked when the MPN is right.'}
-      </div>
     </div>
   );
 }
