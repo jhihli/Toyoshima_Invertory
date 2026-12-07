@@ -257,6 +257,7 @@ class ConfirmTests(StockFixture):
         bids.confirm(second, second.draft)
         snap = second.snapshot
         self.assertEqual([h['id'] for h in snap['history']], [first.id])
+        self.assertEqual(snap['history'][0]['parts'], [bids.fuzzy_key('SLKM8')])     # that bid's line order
         slk = {r['part']: r for r in snap['parts']}['SLKM8']
         # harvested = before this bid + what earlier bids took; − all bids = after.
         self.assertEqual((slk['harvested'], slk['earlier'], slk['before'], slk['removed'], slk['after']),

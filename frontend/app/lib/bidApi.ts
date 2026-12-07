@@ -86,7 +86,8 @@ export interface SnapshotRow {
   sos: { so_number: string; before: number; removed: number; after: number; harvested?: number; earlier?: Record<string, number> }[];
 }
 
-export interface LedgerBid { id: number; name: string; status: string; reserved_at: string | null; shipped_date: string | null }
+/** `parts`: the bid's part keys in its Bid lines order. */
+export interface LedgerBid { id: number; name: string; status: string; reserved_at: string | null; shipped_date: string | null; parts?: string[] }
 
 /** Stock of every part just before / after this bid, frozen when it was confirmed, with the
  *  bids confirmed before it (`history`, oldest first). */

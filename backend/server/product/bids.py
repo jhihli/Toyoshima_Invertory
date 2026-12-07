@@ -405,9 +405,14 @@ def _removed_by_bid(exclude_bid_id=None):
     for r in qs:
         per.setdefault(r['checklist_id'], Counter())[r['line__bid_id']] += r['q']
     ids = {b for c in per.values() for b in c}
+    order = {}                                  # bid id → its part keys in Bid lines order
+    for bid_id, key in BidLine.objects.filter(bid_id__in=ids).order_by('bid_id', 'id').values_list('bid_id', 'part_key'):
+        if key not in order.setdefault(bid_id, []):
+            order[bid_id].append(key)
     hist = [{'id': b.id, 'name': b.name or f'Bid {b.id}', 'status': b.status,
              'reserved_at': b.reserved_at.isoformat() if b.reserved_at else None,
-             'shipped_date': b.shipped_date.isoformat() if b.shipped_date else None}
+             'shipped_date': b.shipped_date.isoformat() if b.shipped_date else None,
+             'parts': order.get(b.id, [])}
             for b in Bid.objects.filter(pk__in=ids).order_by('reserved_at', 'id')]
     return per, hist
 
