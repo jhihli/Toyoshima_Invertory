@@ -607,10 +607,12 @@ function LineRow({ l, readOnly, isMobile, classes, onBoards, catalog, onChoose, 
         <div>
           {isMobile && <span style={miniLabel}>#</span>}
           <div className="mono" style={{ fontSize: 13.5, fontWeight: 600, background: y('index') ? YELLOW : undefined }}>{l.index ?? '?'}</div>
+          {l.ng && <div style={{ display: 'inline-block', marginTop: 3, padding: '0 5px', borderRadius: 3, fontSize: 10.5, fontWeight: 700,
+            color: '#fff', background: 'var(--err)' }}>NG</div>}
         </div>
         <label style={{ minWidth: 0 }}>
           {isMobile && <span style={miniLabel}>{l.brand ? `${l.brand} · ` : ''}part</span>}
-          <PartPicker value={part} disabled={!editable} yellow={y('part')}
+          <PartPicker value={part} disabled={!editable || !!l.ng} yellow={y('part')}
             groups={[
               { title: '这个栈板的板型 · On this pallet\'s boards', items: onBoards },
               { title: '系统猜的 · Suggested', items: l.candidates.map(c => catalog.find(o => o.part === c) ?? { part: c, brand: '', slot: '' }) },
@@ -638,7 +640,12 @@ function LineRow({ l, readOnly, isMobile, classes, onBoards, catalog, onChoose, 
       </div>
       {/* "Fill an empty label" is the normal case (counted in the section title); only the
           others get a tag, so the lines that need a look stand out. */}
-      {l.action !== 'fill' && (
+      {l.ng && (
+        <div style={{ marginTop: 6, paddingLeft: isMobile ? 0 : 48, fontSize: 12, color: 'var(--err)', fontWeight: 600 }}>
+          #{l.ng_of} 的不良品（纸上写「不良 {l.qty ?? '?'}」）· 型号跟着 #{l.ng_of}，确认后新增一行 NG，记得补印 #{l.index} 的标签
+        </div>
+      )}
+      {l.action !== 'fill' && !l.ng && (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6, paddingLeft: isMobile ? 0 : 48, fontSize: 12 }}>
           <span style={{ ...ACTION_TAG[l.action], padding: '1px 8px', borderRadius: 10, fontWeight: 700, whiteSpace: 'nowrap' }}>
             {ACTION_TEXT[l.action]}

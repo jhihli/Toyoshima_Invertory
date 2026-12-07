@@ -46,6 +46,8 @@ export type LineAction = 'fill' | 'same' | 'conflict' | 'create' | 'flag';
 
 export interface DraftLine {
   index: number | null; column: string;
+  /** Defective chips ('不良 5') written under sticker #ng_of: a new NG line with that line's part. */
+  ng?: boolean; ng_of?: number;
   brand: string; part: string; raw_model: string; part_source: string;
   qty: number | null;
   capacity: string | null; capacity_source: string | null; capacity_options: string[];

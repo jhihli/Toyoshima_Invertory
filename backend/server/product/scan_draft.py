@@ -139,7 +139,15 @@ def _snapshot(row):
 
 def _state(row):
     """What apply_draft writes on a row — the journal's before/after."""
-    return {'brand': row.brand or '', 'model': row.model or '', 'qty': row.qty, 'chip_id': row.chip_id}
+    return {'brand': row.brand or '', 'model': row.model or '', 'qty': row.qty, 'chip_id': row.chip_id,
+            'is_ng': bool(row.is_ng)}
+
+
+def _same_state(row, after):
+    """The row still holds what a confirm wrote (journals written before is_ng was tracked
+    have no 'is_ng' key: compare only the keys the journal has)."""
+    now = _state(row)
+    return all(now.get(k) == v for k, v in after.items())
 
 
 def _as_qty(v):
@@ -250,6 +258,7 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         lo = (ov['lines'].get(str(idx)) or {}) if idx is not None else {}
         lines.append(_resolve_line(raw, lo, cat, ov['capacity'], sheet_parts))
     lines.sort(key=lambda l: (l['index'] is None, l['index'] or 0))
+    lines += _ng_lines(t.get('lines') or [], lines, pallet, ov)
 
     header_classes = []
     for g in t.get('header_groups') or []:
@@ -359,6 +368,9 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
     candidates = [c for c in (raw.get('model_candidates') or []) if c]
     if 'part' in lo:
         part, source = ' '.join(str(lo['part']).split()), 'owner'
+        ptoks = part.split(' ')
+        if len(ptoks) > 1 and cat.is_brand(ptoks[0]) and not cat.find(part):   # "Toshiba THGBR2G5D1JA00"
+            brand_text, part = ptoks[0], ' '.join(ptoks[1:])
         e = cat.find(part)
         if e and fuzzy_key(e['part']) == fuzzy_key(part):
             part = e['part']
@@ -519,6 +531,30 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, 
         'suggestions': suggestions, 'yellow': yellow, 'skip': bool((prev or {}).get('skip')),
         'chips': chips, 'unresolved': unresolved, 'notes': notes,
     }
+
+
+def _ng_lines(raw_lines, lines, pallet, ov):
+    """'不良 5' under sticker #3: those chips are an NG checklist line of their own, with
+    the same part. It gets the next numbers after the sheet's stickers and the pallet's
+    rows (a label to print later); its part follows #3's, its qty can be corrected."""
+    wanted = [(r['index'], r['ng_qty']) for r in raw_lines if r.get('ng_qty') and r.get('index') is not None]
+    if not wanted:
+        return []
+    top = max([l['index'] for l in lines if l['index'] is not None] or [0])
+    if pallet is not None:
+        top = max(top, Checklist.next_index(pallet) - 1)
+    out = []
+    for k, (src, n) in enumerate(sorted(wanted)):
+        parent = next((l for l in lines if l['index'] == src), None)
+        if parent is None:
+            continue
+        i = top + 1 + k
+        lo = ov['lines'].get(str(i)) or {}
+        qty = lo['qty'] if 'qty' in lo else n
+        out.append({**parent, 'index': i, 'qty': qty, 'ng': True, 'ng_of': src,
+                    'yellow': [] if 'qty' in lo else ['qty'], 'candidates': [], 'raw_model': parent['raw_model'],
+                    'action': None, 'row_id': None, 'existing': None, 'use_sheet': False, 'flag': ''})
+    return out
 
 
 def _infer_groups(lines, current_on_pallet):
@@ -823,7 +859,8 @@ def apply_draft(pallet, draft):
             qty = _as_qty(line.get('qty'))
             chip = chip_for(part) if part else None
             brand, model = Checklist.text_from_chip(chip) if chip else (line.get('brand') or '', part)
-            return {'brand': brand.strip()[:100], 'model': model.strip()[:100], 'qty': qty, 'chip': chip}
+            return {'brand': brand.strip()[:100], 'model': model.strip()[:100], 'qty': qty, 'chip': chip,
+                    'is_ng': bool(line.get('ng'))}
 
         sheet_top = 0
         creates = []
@@ -848,15 +885,16 @@ def apply_draft(pallet, draft):
                 raise DraftError(f'Checklist #{i} was filled in after this draft was built; rebuild it.', 409)
             if act == 'conflict' and _snapshot(row) != (l.get('existing') or {}):
                 raise DraftError(f'Checklist #{i} changed after this draft was built; rebuild it.', 409)
-            old_chip, before = row.chip, _state(row)
+            old_chip, before, was_ng = row.chip, _state(row), row.is_ng
             row.brand, row.model, row.qty, row.chip = c['brand'], c['model'], c['qty'], c['chip']
+            row.is_ng = c['is_ng'] or row.is_ng
             try:
-                row.save(update_fields=['brand', 'model', 'qty', 'chip'])
+                row.save(update_fields=['brand', 'model', 'qty', 'chip', 'is_ng'])
             except SoldStockError as e:
                 raise DraftError(f'Checklist #{i}: {e}')
             journal.append({'t': 'row_set', 'id': row.id, 'barcode': row.barcode, 'before': before,
                             'after': _state(row)})
-            if row.is_ng:
+            if row.is_ng or was_ng:
                 for ch in {old_chip, row.chip}:
                     PalletChipNG.recompute(pallet, ch)
             res['filled' if act == 'fill' else 'replaced'] += 1
@@ -867,7 +905,11 @@ def apply_draft(pallet, draft):
                 raise DraftError(f'Checklist #{i} cannot be created: the next free number is #{start + off}.',
                                  409 if i > start + off else 400)
             new = Checklist.objects.create(pallet=pallet, barcode=Checklist.compose_barcode(pallet, i),
-                                           brand=c['brand'], model=c['model'], qty=c['qty'], chip=c['chip'])
+                                           brand=c['brand'], model=c['model'], qty=c['qty'], chip=c['chip'],
+                                           is_ng=c['is_ng'])
+            if new.is_ng:
+                PalletChipNG.recompute(pallet, new.chip)
+                res['ng'] = res.get('ng', 0) + (new.qty or 0)
             res['created'] += 1
             journal.append({'t': 'row_new', 'id': new.id, 'barcode': new.barcode, 'after': _state(new)})
 
@@ -913,7 +955,7 @@ def undo_confirm(pallet, result):
             if t in ('row_set', 'row_new'):
                 row = Checklist.objects.filter(pk=e['id'], pallet=pallet).first()
                 name = f"#{_row_index(row) if row else e.get('barcode', '?')}"
-                if row is None or _state(row) != e['after']:
+                if row is None or not _same_state(row, e['after']):
                     raise DraftError(f'Checklist {name} was changed after this confirm, so it was not undone. '
                                      'Change it back by hand first, or edit the pallet directly.', 409)
                 if t == 'row_new':
@@ -929,11 +971,12 @@ def undo_confirm(pallet, result):
                         raise DraftError(f'Checklist {name} is already sold in a bid; release the bid first.', 409)
                     continue
                 b = e['before']
-                if row.is_ng:
+                if row.is_ng or b.get('is_ng'):
                     ng_chips |= {row.chip_id, b['chip_id']}
                 row.brand, row.model, row.qty, row.chip_id = b['brand'], b['model'], b['qty'], b['chip_id']
+                row.is_ng = b.get('is_ng', row.is_ng)
                 try:
-                    row.save(update_fields=['brand', 'model', 'qty', 'chip'])
+                    row.save(update_fields=['brand', 'model', 'qty', 'chip', 'is_ng'])
                 except SoldStockError as err:
                     raise DraftError(f'Checklist {name}: {err}', 409)
             elif t == 'row_del':
@@ -1014,6 +1057,8 @@ def learn_from_confirm(draft):
     initial = draft.get('initial') or {}
     out = []
     for l in draft.get('lines') or []:
+        if l.get('ng'):
+            continue        # a copy of its sticker's line: learned there once
         first = (initial.get('lines') or {}).get(str(l.get('index'))) or {}
         raw, part = first.get('raw_model') or '', l.get('part') or ''
         if raw and part and l.get('action') != 'flag':

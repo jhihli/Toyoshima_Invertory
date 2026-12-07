@@ -284,6 +284,12 @@ class ScanLocalParsingTests(TestCase):
         self.assertEqual([(l['brand_text'], l['model_text'], l['qty'], l['qty_confidence']) for l in got], [
             ('', 'NQ356', 356, 'high'), ('', 'TOSHIBA THGBR2G5D1JA00', 257, 'low'), ('MXIC', 'MX29GL128', 85, 'high')])
 
+    def test_ng_row_under_a_sticker(self):
+        for text in ('#3 | TOSHIBA THGBR2G5D1JA00 | 255+2\n#3 | 不良 | 5\n#4 | MXIC | MX29GL128 | 85',
+                     '#3 | TOSHIBA THGBR2G5D1JA00 | 255+2\nNG #3 | 5\n#4 | MXIC | MX29GL128 | 85'):
+            got = self.sl.parse_table(text, 'left', [])
+            self.assertEqual([(l['index'], l.get('ng_qty')) for l in got], [(3, 5), (4, None)])
+
     def test_sticker_covering_the_brand_column_and_first_letter(self):
         got = self.sl.parse_table('#8 | MSFT | 4B161646G-BCKO | 75', 'left', ['K4B1G1646G-BCK0', 'D9SFT'])
         self.assertEqual(got[0]['brand_text'], '')

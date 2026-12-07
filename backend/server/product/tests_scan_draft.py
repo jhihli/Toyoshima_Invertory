@@ -14,7 +14,7 @@ from product.models import (
     Vendor, SO, Pallet, MPN, Chip, ChipBrand, PalletMPN, Checklist, ChecklistScan, ChecklistCorrection,
 )
 from product import scan_draft
-from product.scan_draft import build_draft, apply_draft, preview_check, DraftError
+from product.scan_draft import build_draft, apply_draft, preview_check, undo_confirm, DraftError
 
 CL2 = {
     'label': {'so_number': 'S06-000979', 'pallet_barcode': '06LP00083239-9', 'weight_text': '575 LB',
@@ -163,6 +163,32 @@ class BuildDraftTests(Cl2Fixture):
         self.assertTrue(Chip.objects.get(mpn=mixed, chip_mpn='THGBR2G5D1JA00').variable_qty)
         # every line is linked to a chip (so it is stock)
         self.assertEqual(self.pallet.checklists.exclude(model='').filter(chip=None).count(), 0)
+
+    def test_ng_under_a_sticker_becomes_an_ng_line_after_the_last_one(self):
+        from product.models import PalletChipNG
+        self.scan.transcription['lines'][3]['ng_qty'] = 5      # #4 D9SFT, '不良 5' under it
+        d = self.draft()
+        ng = [l for l in d['lines'] if l.get('ng')]
+        self.assertEqual(len(ng), 1)
+        self.assertEqual((ng[0]['index'], ng[0]['part'], ng[0]['qty'], ng[0]['ng_of'], ng[0]['action']),
+                         (8, 'D9SFT', 5, 4, 'create'))
+        self.assertIn('qty', ng[0]['yellow'])
+        res = apply_draft(self.pallet, d)
+        row = self.pallet.checklists.get(barcode=f'{self.barcode}-8')
+        self.assertTrue(row.is_ng)
+        self.assertEqual((row.model, row.qty, row.chip.chip_mpn), ('D9SFT', 5, 'D9SFT'))
+        self.assertEqual(PalletChipNG.objects.get(pallet=self.pallet, chip=row.chip).qty, 5)
+        # the #4 line itself stays good
+        self.assertFalse(self.pallet.checklists.get(barcode=f'{self.barcode}-4').is_ng)
+        undo_confirm(self.pallet, res)
+        self.assertFalse(self.pallet.checklists.filter(barcode=f'{self.barcode}-8').exists())
+        self.assertFalse(PalletChipNG.objects.filter(pallet=self.pallet).exists())
+
+    def test_brand_typed_with_the_part_is_split_off(self):
+        ChipBrand.objects.create(name='TOSHIBA')
+        d = self.draft(overrides={'lines': {'5': {'part': 'Toshiba THGBR2G5D1JA00'}}})
+        l = self.line(d, 5)
+        self.assertEqual((l['part'], l['brand']), ('THGBR2G5D1JA00', 'TOSHIBA'))
 
     def test_a_loosely_similar_known_part_is_only_suggested_not_taken(self):
         self.scan.transcription['lines'].append({

@@ -43,7 +43,9 @@ PROMPTS = {
               "Barcode stickers labelled #1, #2, ... mark the lines. For EVERY sticker visible, give the brand "
               "(often blank), the model/part number and the quantity handwritten on its rows; a brand like ALTERA "
               "may be on the row above its part number - keep them on one line. One line per sticker: "
-              "#n | brand | model | qty. Output only the lines. If there are no stickers, output NONE."),
+              "#n | brand | model | qty. A row reading 不良 (defective) with a number belongs to the sticker "
+              "above it: output it as its own line: NG #n | number. Output only the lines. If there are no "
+              "stickers, output NONE."),
 }
 
 # Handwriting look-alikes folded together for candidate search (wider than scan_match's
@@ -181,10 +183,19 @@ def header_parts(groups):
     return out
 
 
+_NG = re.compile(r'不良|\bNG\b', re.I)
+
+
 def parse_table(text, column, known):
-    lines = []
+    lines, ng = [], {}
     for line in (text or '').splitlines():
         cells = _cells(line)
+        # "NG #3 | 5" or "#3 | 不良 | 5": defective chips of sticker #3 (the row under it)
+        if len(cells) >= 2 and _NG.search(' '.join(cells[:-1])) and re.search(r'#\s*\d', cells[0]):
+            n = _int(cells[-1])
+            if n is not None:
+                ng[_int(cells[0])] = n
+            continue
         if len(cells) < 3 or not cells[0].lstrip().startswith('#'):
             continue
         idx = _int(cells[0])
@@ -204,6 +215,9 @@ def parse_table(text, column, known):
             'qty_confidence': 'high' if qty is not None and qty_sure else 'low',
             'model_candidates': [] if exact else cands,
         })
+    for l in lines:
+        if l['index'] in ng:
+            l['ng_qty'] = ng[l['index']]
     return lines
 
 
