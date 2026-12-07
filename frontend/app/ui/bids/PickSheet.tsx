@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import type { Bid, PickRow, SheetLine } from '@/app/lib/bidApi';
+import { byPart } from '@/app/lib/bidExcel';
 import { fmt } from './parts';
 
 /**
@@ -21,7 +22,9 @@ const ORANGE = '#d35400';
 const NOTE = '#b45309';
 
 type Cell = { v: React.ReactNode; num?: boolean; style?: React.CSSProperties };
-type Row = { cells: Cell[]; bg?: string; bold?: boolean; head?: boolean };
+/** first / last: the row opens / closes a part's frame (a part = its rows, subtotal included). */
+type Row = { cells: Cell[]; bg?: string; bold?: boolean; head?: boolean; first?: boolean; last?: boolean; tall?: boolean };
+const FRAME = '2px solid #156082';
 
 const cellBase: React.CSSProperties = {
   border: `1px solid ${GRID}`, padding: '4px 8px', fontSize: 12, lineHeight: 1.45,
@@ -52,6 +55,11 @@ function Grid({ widths, rows }: { widths: number[]; rows: Row[] }) {
               {r.cells.map((c, j) => (
                 <td key={j} style={{
                   ...cellBase,
+                  ...(r.tall ? { padding: '10px 8px', verticalAlign: 'middle' } : {}),
+                  ...(r.first ? { borderTop: FRAME } : {}),
+                  ...(r.last ? { borderBottom: FRAME } : {}),
+                  ...((r.first !== undefined || r.last !== undefined) && j === 0 ? { borderLeft: FRAME } : {}),
+                  ...((r.first !== undefined || r.last !== undefined) && j === r.cells.length - 1 ? { borderRight: FRAME } : {}),
                   background: r.head ? HEAD_BG : r.bg,
                   color: r.head ? '#fff' : undefined,
                   fontWeight: r.head || r.bold ? 700 : 400,
@@ -80,8 +88,7 @@ function reason(buyer: string, ours: string) {
   return `→ our part ${ours} (spelled differently — check)`;
 }
 
-const pallets = (ps: { seq: number; label: string }[]) =>
-  ps.length <= 2 ? ps.map(p => `#${p.seq} ${p.label}`).join(', ') : ps.map(p => `#${p.seq}`).join(', ');
+const pallets = (ps: { seq: number; label: string }[]) => ps.map(p => `#${p.seq}`).join(', ');
 
 function linesRows(sheet: SheetLine[]): Row[] {
   const rows: Row[] = [{
@@ -92,9 +99,11 @@ function linesRows(sheet: SheetLine[]): Row[] {
   let grand = 0;
   for (const l of sheet) {
     const gs = l.groups.length ? l.groups : [{ so_number: '—', take: 0, pallets: [], so_before: null, so_after: null }];
+    const span = gs.length + (gs.length > 1 ? 1 : 0);          // rows in this part's frame
     gs.forEach((g, k) => {
       const soldOut = k === 0 && l.total_after === 0;
       rows.push({
+        tall: true, first: k === 0, last: k === span - 1,
         bg: l.yellow ? YELLOW : undefined,
         cells: [
           { v: k === 0 ? l.mpn_text : '' }, { v: k === 0 ? l.manufacturer : '' },
@@ -108,7 +117,7 @@ function linesRows(sheet: SheetLine[]): Row[] {
       });
     });
     if (gs.length > 1) {
-      rows.push({ bg: SUBTOTAL_BG, bold: true, cells: [...blank(2), { v: 'Subtotal' }, { v: '' }, { v: fmt(l.take), num: true }, ...blank(4)] });
+      rows.push({ bg: SUBTOTAL_BG, bold: true, first: false, last: true, cells: [...blank(2), { v: 'Subtotal' }, { v: '' }, { v: fmt(l.take), num: true }, ...blank(4)] });
     }
     grand += l.take;
   }
@@ -116,14 +125,15 @@ function linesRows(sheet: SheetLine[]): Row[] {
   return rows;
 }
 
-function containerRows(pick: PickRow[]): Row[] {
+function containerRows(pick: PickRow[], sheet: SheetLine[]): Row[] {
   const rows: Row[] = [{
     head: true,
     cells: ['SO No.', 'Pallet', 'Our part', 'Container', 'Buyer MPN', 'In container', 'Take', 'Left in container', '✓']
       .map(v => ({ v, style: { whiteSpace: 'normal' } })),
   }];
-  for (const r of pick) {
+  for (const group of byPart(pick, sheet)) group.forEach((r, k) => {
     rows.push({
+      first: k === 0, last: k === group.length - 1,
       cells: [
         { v: r.so_number }, { v: `#${r.pallet_seq} ${r.pallet_label}` }, { v: r.part }, { v: r.barcode },
         { v: r.mpn_text }, n(r.left + r.take), take(r.take),
@@ -131,7 +141,7 @@ function containerRows(pick: PickRow[]): Row[] {
         { v: '☐', style: { textAlign: 'center' } },
       ],
     });
-  }
+  });
   rows.push({ bold: true, cells: [...blank(4), { v: 'Total' }, { v: '' }, { v: fmt(pick.reduce((t, r) => t + r.take, 0)), num: true }, ...blank(2)] });
   return rows;
 }
@@ -174,7 +184,7 @@ export default function PickSheet({ bid }: { bid: Bid }) {
         </>
       ) : (
         <>
-          <Grid widths={[118, 140, 130, 236, 140, 84, 64, 104, 32]} rows={containerRows(pick)} />
+          <Grid widths={[118, 140, 130, 236, 140, 84, 64, 104, 32]} rows={containerRows(pick, sheet)} />
           <div style={{ padding: '10px 12px', fontSize: 12, borderTop: `1px solid ${GRID}`, fontFamily: 'Calibri, "Segoe UI", Arial, sans-serif' }}>
             <b>Legend: </b>
             <span style={{ color: GREEN, fontWeight: 700 }}>Take</span> (green) = quantity to pick from this container

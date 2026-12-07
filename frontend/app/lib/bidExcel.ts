@@ -147,10 +147,40 @@ function checkReason(buyer: string, ours: string, en = false) {
   return `→ 我们的料号 ${ours}（写法不同，请核对）`;
 }
 
-/** One or two pallets: with their LP numbers; more: every number spelled out ("#3, #5, #6"),
- *  never a range — "5–8" read as a minus sign or a quantity. Page 2 has the LPs. */
-const palletText = (ps: { seq: number; label: string }[]) =>
-  ps.length <= 2 ? ps.map(p => `#${p.seq} ${p.label}`).join(', ') : ps.map(p => `#${p.seq}`).join(', ');
+/** Pallet numbers spelled out ("#3, #5, #6") — never a range, "5–8" read as a minus sign or a
+ *  quantity. The LP numbers are on the Containers sheet. */
+const palletText = (ps: { seq: number; label: string }[]) => ps.map(p => `#${p.seq}`).join(', ');
+
+/** A coloured frame around one part's rows (rows first..last, columns 1..cols). */
+const FRAME: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FF156082' } };
+function frame(ws: ExcelJS.Worksheet, first: number, last: number, cols: number) {
+  for (let r = first; r <= last; r++) {
+    for (let c = 1; c <= cols; c++) {
+      const cell = ws.getCell(r, c);
+      const b: Partial<ExcelJS.Borders> = { ...(cell.border || {}) };
+      if (r === first) b.top = FRAME;
+      if (r === last) b.bottom = FRAME;
+      if (c === 1) b.left = FRAME;
+      if (c === cols) b.right = FRAME;
+      cell.border = b;
+    }
+  }
+}
+
+/** Container rows grouped by our part, parts in the order of the Bid lines sheet; within a part
+ *  the incoming (SO → pallet) order is kept. */
+export function byPart(rows: PickRow[], sheet: { part: string }[]) {
+  const order = new Map<string, number>();
+  sheet.forEach((l, i) => { if (!order.has(l.part)) order.set(l.part, i); });
+  const groups = new Map<string, PickRow[]>();
+  for (const r of rows) {
+    if (!groups.has(r.part)) groups.set(r.part, []);
+    groups.get(r.part)!.push(r);
+  }
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => (order.get(a) ?? 1e9) - (order.get(b) ?? 1e9))
+    .map(([, g]) => g);
+}
 
 function printable(ws: ExcelJS.Worksheet, headerRow: number) {
   ws.pageSetup = {
@@ -202,6 +232,7 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
   let grand = 0;
   for (const l of bid.sheet || []) {
     const groups = l.groups.length ? l.groups : [{ so_number: '—', take: 0, pallets: [], so_before: null, so_after: null }];
+    const firstRow = ws.rowCount + 1;
     groups.forEach((g, k) => {
       const row = ws.addRow([
         k === 0 ? l.mpn_text : '', k === 0 ? titleWords(l.manufacturer || '') : '',
@@ -210,7 +241,11 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
       ]);
       [5, 6, 7, 8, 9].forEach(c => { row.getCell(c).numFmt = NUM; });
       row.getCell(5).font = TAKE_FONT;
-      row.getCell(4).alignment = { wrapText: true, vertical: 'top' };
+      // Two lines tall (more when the pallet list wraps), text centred vertically.
+      const lines = Math.ceil(palletText(g.pallets).length / 32) || 1;
+      row.height = Math.max(30, lines * 15 + 8);
+      row.alignment = { vertical: 'middle' };
+      row.getCell(4).alignment = { wrapText: true, vertical: 'middle' };
       if (k === 0 && l.total_after === 0) {            // the part is sold out after this bid
         row.getCell(9).numFmt = SOLD_OUT_FMT;
         row.getCell(9).font = SOLD_OUT_FONT;
@@ -222,7 +257,10 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
       sub.font = { bold: true, color: { argb: 'FF3D3B37' } };
       sub.getCell(5).numFmt = NUM;
       sub.eachCell({ includeEmpty: true }, c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0EDE8' } }; });
+      sub.height = 22;
+      sub.alignment = { vertical: 'middle' };
     }
+    frame(ws, firstRow, ws.rowCount, 9);
     grand += l.take;
   }
   const tot = ws.addRow(['Total', '', '', '', grand, '', '', '', '']);
@@ -263,12 +301,17 @@ export async function exportPickList(bid: Bid, rows: PickRow[], opts: { draft?: 
     ? ['SO No.', 'Pallet', 'Our part', 'Container', 'Buyer MPN', 'In container', 'Take', 'Left in container', '✓']
     : ['SO No.', '托盘 Pallet', '我们的料号 Part', '盘条码 Container', 'Buyer MPN', '盘内原有', '取 Take', '盘内剩', '✓']);
   styleHdr(dh);
-  for (const r of rows) {
-    const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text,
-      r.left + r.take, r.take, r.left, '☐']);
-    [6, 7, 8].forEach(c => { row.getCell(c).numFmt = NUM; });
-    row.getCell(7).font = TAKE_FONT;
-    if (r.left > 0) row.getCell(8).font = SPLIT_FONT;   // only part of the tray goes: count it out
+  // By "Our part", in the Bid lines order (then SO / pallet, as the rows arrive), one frame per part.
+  for (const group of byPart(rows, bid.sheet || [])) {
+    const firstRow = d.rowCount + 1;
+    for (const r of group) {
+      const row = d.addRow([r.so_number, `#${r.pallet_seq} ${r.pallet_label}`, r.part, r.barcode, r.mpn_text,
+        r.left + r.take, r.take, r.left, '☐']);
+      [6, 7, 8].forEach(c => { row.getCell(c).numFmt = NUM; });
+      row.getCell(7).font = TAKE_FONT;
+      if (r.left > 0) row.getCell(8).font = SPLIT_FONT;   // only part of the tray goes: count it out
+    }
+    frame(d, firstRow, d.rowCount, 9);
   }
   const dt = d.addRow(['', '', '', '', 'Total', '', rows.reduce((t, r) => t + r.take, 0), '', '']);
   dt.font = { bold: true };
