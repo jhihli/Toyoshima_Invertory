@@ -42,7 +42,7 @@ from .models import (
 from .scan_match import (
     norm, fuzzy_key, mpn_key, same_part, similarity, capacity_class, decode_capacity, parse_weight,
 )
-from .scan_local import header_parts, candidate_score, AUTO_PICK
+from .scan_local import header_parts, candidate_score, AUTO_PICK, CANDIDATE_MIN
 
 NEAR_MPN = 0.8          # best MPN similarity at/above which it is pre-selected (yellow)
 SUGGEST_MPN = 0.6       # MPN names at/above this are offered as suggestions
@@ -83,6 +83,8 @@ class Catalog:
                 e['item_group'] = c.item_group
         self.mpns = list(MPN.objects.order_by('name').values_list('id', 'name'))
         self.brands = {b.upper(): b for b in ChipBrand.objects.values_list('name', flat=True)}
+        self.corrections = list(ChecklistCorrection.objects.filter(kind='chip_model')
+                                .values_list('raw_text', 'resolved'))
 
     def find(self, text):
         """The catalog entry for a written part number: same fuzzy key, else a unique
@@ -234,7 +236,14 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         'stored_weight': None, 'weight_mismatch': False,
     }
     if label['so_number'] and fuzzy_key(label['so_number']) != fuzzy_key(so.so_number):
-        errors.append(f"This sheet belongs to {label['so_number']}, not {so.so_number}.")
+        rk, sk = fuzzy_key(label['so_number']), fuzzy_key(so.so_number)
+        # Sticker cut ('S05-00065' of S05-000657). One digit different is NOT forgiven: SO
+        # numbers run in sequence, so that is usually another order's sheet.
+        if len(rk) >= len(sk) - 2 and sk.startswith(rk):
+            warnings.append(f"The label's SO was read as '{label['so_number']}' (cut off); "
+                            f"taken as {so.so_number}.")
+        else:
+            errors.append(f"This sheet belongs to {label['so_number']}, not {so.so_number}.")
 
     if pallet is None and prev.get('pallet_id'):
         pallet = so.pallets.filter(pk=prev['pallet_id']).first()
@@ -264,6 +273,7 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         lo = (ov['lines'].get(str(idx)) or {}) if idx is not None else {}
         lines.append(_resolve_line(raw, lo, cat, ov['capacity'], sheet_parts))
     lines.sort(key=lambda l: (l['index'] is None, l['index'] or 0))
+    _parts_from_their_board(lines, cat, ov['capacity'])
     lines += _ng_lines(t.get('lines') or [], lines, pallet, ov)
 
     header_classes = []
@@ -371,6 +381,11 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
             cat.find(' '.join(toks[1:])) or cat.is_brand(toks[0])):
         brand_text, raw_model = toks[0], ' '.join(toks[1:])
 
+    if not brand_text and 'part' not in lo and cat.is_brand(raw_model):
+        # Only the brand line was read ('Broadcom'); its part line was lost. The part may
+        # still come from the sheet's board (_parts_from_their_board).
+        brand_text, raw_model = raw_model, ''
+
     candidates = [c for c in (raw.get('model_candidates') or []) if c]
     if 'part' in lo:
         part, source = ' '.join(str(lo['part']).split()), 'owner'
@@ -395,6 +410,8 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
     sugg = []
     if source in ('candidate', 'near', 'unknown'):
         sugg = list(dict.fromkeys([*(e['part'] for e in (cat.find(c) for c in candidates) if e),
+                                   *(res for was, res in cat.corrections      # '86B24x9 PC3' ~ '8GB 2Rx8 PC3'
+                                     if candidate_score(raw_model, was) >= CANDIDATE_MIN),
                                    *cat.suggest(raw_model)]))
         sugg = [s for s in sugg if fuzzy_key(s) != fuzzy_key(part)]
 
@@ -417,6 +434,31 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
         'candidates': sugg, 'yellow': yellow,
         'action': None, 'row_id': None, 'existing': None, 'use_sheet': False, 'flag': '',
     }
+
+
+def _parts_from_their_board(lines, cat, cap_overrides):
+    """A line where only the brand was read ('Broadcom', the part line lost): the boards the
+    sheet's other known parts sit on are its board; if that brand has exactly one part
+    there, that is the part (yellow, the owner checks)."""
+    todo = [l for l in lines if not l['part'] and l['brand'] and l['part_source'] == 'blank']
+    if not todo:
+        return
+    known = {fuzzy_key(l['part']) for l in lines if l['part'] and cat.find(l['part'])}
+    by_mpn = {}
+    for mid, part, var, brand in Chip.objects.exclude(mpn=None).values_list(
+            'mpn_id', 'chip_mpn', 'variable_qty', 'brand__name'):
+        by_mpn.setdefault(mid, []).append((fuzzy_key(part), ' '.join(part.split()), var, (brand or '').upper()))
+    boards = [cs for cs in by_mpn.values()
+              if not all(v for _, _, v, _ in cs) and any(k in known for k, _, _, _ in cs)]
+    for l in todo:
+        hits = {k: p for cs in boards for k, p, _, b in cs if b == l['brand'].upper()}
+        if len(hits) == 1:
+            e = cat.find(next(iter(hits.values())))
+            l['part'], l['part_source'] = e['part'], 'brand'
+            l['brand'] = e['brand'] or l['brand']
+            if 'part' not in l['yellow']:
+                l['yellow'].append('part')
+            l['capacity'], l['capacity_source'] = classify_capacity(l['part'], cat, cap_overrides)
 
 
 def _garbled(text):

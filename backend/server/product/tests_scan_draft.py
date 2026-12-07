@@ -189,6 +189,29 @@ class BuildDraftTests(Cl2Fixture):
         self.assertEqual([(m['name'], m['board_qty']) for m in d['mpns']], [('DCS-7060CX-32S', 36)])
         self.assertTrue(all(c['exists'] for c in d['mpns'][0]['chips']))
 
+    def test_cut_label_and_brand_only_lines_take_their_boards_parts(self):
+        """S05-000657 pallet 2: sticker cut ('S05-00065'); #1/#2 read only 'Broadcom' / 'Altera'."""
+        line = self._switch_catalog()
+        bcm, alt = ChipBrand.objects.create(name='Broadcom'), ChipBrand.objects.get(name='ALTERA')
+        Chip.objects.filter(chip_mpn='BCM56960B1KFSBG').update(brand=bcm)
+        Chip.objects.filter(chip_mpn='EP4CGX30CF23C8N').update(brand=alt)
+        other = MPN.objects.create(name='DCS-7050')     # another switch: Broadcom too, not on this sheet
+        Chip.objects.create(mpn=other, chip_mpn='BCM56850A2KFSBG', brand=bcm)
+        ChecklistCorrection.objects.create(kind='chip_model', raw_text='8GB 2Rx8 PC3', raw_key='8GB2RX8PC3',
+                                           resolved='RAM-8G-PC3')
+        t = self.scan.transcription
+        t['label']['so_number'] = self.so.so_number[:-1]
+        t['lines'] = [line(1, 'Broadcom', 33), line(2, 'Altera', 33), line(3, '86B24x9 PC3', 33),
+                      line(4, 'THGBMFG6C1LBAIL', 17), line(5, 'JY995', 12)]
+        d = self.draft()
+        self.assertEqual(d['errors'], [])
+        self.assertTrue(any('cut off' in w for w in d['warnings']))
+        l1, l2, l3 = (self.line(d, i) for i in (1, 2, 3))
+        self.assertEqual((l1['part'], l1['part_source'], l1['brand']), ('BCM56960B1KFSBG', 'brand', 'Broadcom'))
+        self.assertEqual(l2['part'], 'EP4CGX30CF23C8N')
+        self.assertIn('RAM-8G-PC3', l3['candidates'])
+        self.assertEqual(d['mpns'][0]['name'], 'DCS-7060CX-32S')
+
     def test_a_board_with_only_some_of_its_chips_is_not_inferred(self):
         """Pallet 11: an FPGA of DCS-7060CX-32S among other switches' chips is a mixed sheet."""
         line = self._switch_catalog()

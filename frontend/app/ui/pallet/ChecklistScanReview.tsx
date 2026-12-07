@@ -62,7 +62,7 @@ function lineWhy(l: DraftLine) {
       : l.part_source === 'near'
         ? `Part: read as ${read}; the closest known part is ${l.part}. Check it.`
         : l.part_source === 'brand'
-          ? `Part: read as ${read} (unreadable); ${l.brand} has only one known part, ${l.part}. Check it.`
+          ? `Part: read as ${read} — only the brand was clear; ${l.part} is ${l.brand}'s only known part here. Check it.`
         : l.part_source === 'unknown'
           ? `Part: ${read} is not a known part of this pallet's boards — check the spelling.`
           : `Part: ${read} was hard to read — check it.`),
