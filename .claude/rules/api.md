@@ -31,6 +31,7 @@ description: API endpoints reference and error handling for TGT Inventory
 | POST | `bids/<id>/discard/`, `retry/` | Discard / read the screenshot again |
 | GET | `bids/<id>/pick-list/` | Containers to pick, floor order |
 | GET | `bids/inventory/` | Stock per part (`?part=<key>` → its containers) |
+| GET | `bids/ledger/` | Stock ledger: per part / SO harvested, each reserved/shipped bid's take, available now |
 
 ## Error Handling
 - Validate with `serializer.is_valid()` → return `serializer.errors` + `HTTP 400`

@@ -250,6 +250,29 @@ class ConfirmTests(StockFixture):
         bids.unreserve(b2)
         self.assertIsNone(b2.snapshot)
 
+    def test_snapshot_freezes_earlier_bids_and_ledger_lists_all(self):
+        first = self.make_bid(self.draft((1, 'SLKM8', 350)))
+        bids.confirm(first, first.draft)
+        second = self.make_bid(self.draft((1, 'SLKM8', 100), (2, 'EP4CE15F23C9LN', 10)))
+        bids.confirm(second, second.draft)
+        snap = second.snapshot
+        self.assertEqual([h['id'] for h in snap['history']], [first.id])
+        slk = {r['part']: r for r in snap['parts']}['SLKM8']
+        # harvested = before this bid + what earlier bids took; − all bids = after.
+        self.assertEqual((slk['harvested'], slk['earlier'], slk['before'], slk['removed'], slk['after']),
+                         (700, {str(first.id): 350}, 350, 100, 250))
+        self.assertEqual({s['so_number']: (s['harvested'], s['earlier']) for s in slk['sos']},
+                         {'S05-000617': (300, {str(first.id): 300}), 'S06-000954': (400, {str(first.id): 50})})
+        self.assertEqual(first.snapshot['history'], [])                     # nothing before the first
+        led = bids.ledger()
+        self.assertEqual([b['id'] for b in led['bids']], [first.id, second.id])
+        row = {r['part']: r for r in led['parts']}['SLKM8']
+        self.assertEqual((row['harvested'], row['removed'], row['available']),
+                         (700, {str(first.id): 350, str(second.id): 100}, 250))
+        # A released bid drops out of the live ledger.
+        bids.unreserve(second)
+        self.assertEqual([b['id'] for b in bids.ledger()['bids']], [first.id])
+
     def test_unreserve(self):
         b = self.make_bid(self.draft((200, 'SLKM8', 100)))
         bids.confirm(b, b.draft)

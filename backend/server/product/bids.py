@@ -389,36 +389,94 @@ def confirm(bid, draft):
                     text_key=k, defaults={'text': l['mpn_text'], 'part_key': l['part_key'], 'part': l['part']})
     bid.draft = norm
     bid.status, bid.reserved_at, bid.error = 'reserved', timezone.now(), ''
-    bid.snapshot = snapshot(parts, norm, bid.reserved_at)
+    bid.snapshot = snapshot(parts, norm, bid.reserved_at, bid_id=bid.id)
     bid.save(update_fields=['draft', 'status', 'reserved_at', 'error', 'snapshot', 'updated_at'])
     return {'lines': len(norm['lines']), 'containers': written, 'qty': issues['sum']}
 
 
-def snapshot(parts, draft, at):
+def _removed_by_bid(exclude_bid_id=None):
+    """What each reserved / shipped bid took: ({checklist_id: Counter({bid_id: qty})}, [bid, ...]
+    oldest confirm first)."""
+    per = {}
+    qs = (BidAllocation.objects.filter(line__bid__status__in=('reserved', 'shipped'))
+          .values('checklist_id', 'line__bid_id').annotate(q=Sum('qty')))
+    if exclude_bid_id:
+        qs = qs.exclude(line__bid_id=exclude_bid_id)
+    for r in qs:
+        per.setdefault(r['checklist_id'], Counter())[r['line__bid_id']] += r['q']
+    ids = {b for c in per.values() for b in c}
+    hist = [{'id': b.id, 'name': b.name or f'Bid {b.id}', 'status': b.status,
+             'reserved_at': b.reserved_at.isoformat() if b.reserved_at else None,
+             'shipped_date': b.shipped_date.isoformat() if b.shipped_date else None}
+            for b in Bid.objects.filter(pk__in=ids).order_by('reserved_at', 'id')]
+    return per, hist
+
+
+def snapshot(parts, draft, at, bid_id=None):
     """Stock of EVERY part (and per SO) just before and just after this bid, frozen at confirm
     time so the bid's summary never changes when later bids take more. `parts` is the stock
-    read before the allocations were written."""
+    read before the allocations were written. Also frozen: what each EARLIER bid took
+    (`history`, and `earlier` per part / SO), so the summary can show the whole ledger up to
+    this bid — harvested = before + everything earlier bids took."""
     taken = Counter()
     for l in draft['lines']:
         for a in l['allocations']:
             taken[a['checklist_id']] += a['qty']
+    earlier_by_cont, history = _removed_by_bid(exclude_bid_id=bid_id)
     rows = []
     for p in parts.values():
         by_so = OrderedDict()
         for c in p['containers']:
-            s = by_so.setdefault(c['so_number'], {'so_number': c['so_number'], 'before': 0, 'removed': 0})
+            s = by_so.setdefault(c['so_number'], {'so_number': c['so_number'], 'before': 0, 'removed': 0,
+                                                  'earlier': Counter()})
             s['before'] += c['available']
             s['removed'] += taken.get(c['checklist_id'], 0)
-        sos = [{**s, 'after': s['before'] - s['removed']} for s in by_so.values() if s['before'] or s['removed']]
+            s['earlier'].update(earlier_by_cont.get(c['checklist_id'], {}))
+        sos = []
+        for s in by_so.values():
+            earlier = {str(k): v for k, v in s['earlier'].items() if v}
+            if s['before'] or s['removed'] or earlier:
+                sos.append({'so_number': s['so_number'], 'before': s['before'], 'removed': s['removed'],
+                            'after': s['before'] - s['removed'], 'earlier': earlier,
+                            'harvested': s['before'] + sum(earlier.values())})
         before = sum(s['before'] for s in sos)
         removed = sum(s['removed'] for s in sos)
+        earlier = Counter()
+        for s in sos:
+            earlier.update(s['earlier'])
         rows.append({'key': p['key'], 'part': p['part'], 'manufacturer': p['manufacturer'],
                      'item_group': p['item_group'], 'description': p['description'],
-                     'before': before, 'removed': removed, 'after': before - removed, 'sos': sos})
+                     'before': before, 'removed': removed, 'after': before - removed, 'sos': sos,
+                     'earlier': dict(earlier), 'harvested': before + sum(earlier.values())})
     rows.sort(key=lambda r: r['part'].upper())
-    return {'at': at.isoformat(), 'parts': rows,
+    return {'at': at.isoformat(), 'parts': rows, 'history': history,
             'before': sum(r['before'] for r in rows), 'removed': sum(r['removed'] for r in rows),
-            'after': sum(r['after'] for r in rows)}
+            'after': sum(r['after'] for r in rows), 'harvested': sum(r['harvested'] for r in rows)}
+
+
+def ledger():
+    """Live stock ledger over ALL reserved / shipped bids: per part (and per SO) harvested, what
+    each bid took, and what is available now. harvested − Σ bids = available."""
+    parts = stock()
+    per, history = _removed_by_bid()
+    rows = []
+    for p in parts.values():
+        by_so = OrderedDict()
+        for c in p['containers']:
+            s = by_so.setdefault(c['so_number'], {'so_number': c['so_number'], 'harvested': 0,
+                                                  'available': 0, 'removed': Counter()})
+            s['harvested'] += c['qty']
+            s['available'] += c['available']
+            s['removed'].update(per.get(c['checklist_id'], {}))
+        sos = [{**s, 'removed': {str(k): v for k, v in s['removed'].items() if v}} for s in by_so.values()]
+        removed = Counter()
+        for s in sos:
+            removed.update(s['removed'])
+        rows.append({'key': p['key'], 'part': p['part'], 'manufacturer': p['manufacturer'],
+                     'item_group': p['item_group'], 'harvested': sum(s['harvested'] for s in sos),
+                     'available': sum(s['available'] for s in sos), 'removed': dict(removed), 'sos': sos})
+    rows.sort(key=lambda r: r['part'].upper())
+    return {'bids': history, 'parts': rows}
 
 
 @transaction.atomic

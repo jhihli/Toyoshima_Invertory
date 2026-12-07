@@ -5,6 +5,7 @@ urlpatterns = [
     # Bids (chips sold to a buyer) and the chip stock they draw from
     path('bids/', bid_views.bid_list_create, name='bid-list'),
     path('bids/inventory/', bid_views.bid_inventory, name='bid-inventory'),
+    path('bids/ledger/', bid_views.bid_ledger, name='bid-ledger'),
     path('bids/<int:pk>/', bid_views.bid_detail, name='bid-detail'),
     path('bids/<int:pk>/draft/', bid_views.bid_draft, name='bid-draft'),
     path('bids/<int:pk>/confirm/', bid_views.bid_confirm, name='bid-confirm'),

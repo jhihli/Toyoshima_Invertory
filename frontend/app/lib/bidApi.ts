@@ -77,14 +77,33 @@ export interface SheetLine {
   total_before: number | null; total_after: number | null;
 }
 
+/** `earlier`: what each earlier bid took ({bid id: qty}); `harvested` = before + Σ earlier.
+ *  Both absent in snapshots frozen before the ledger existed (then harvested = before). */
 export interface SnapshotRow {
   key: string; part: string; manufacturer: string; item_group: string; description: string;
   before: number; removed: number; after: number;
-  sos: { so_number: string; before: number; removed: number; after: number }[];
+  harvested?: number; earlier?: Record<string, number>;
+  sos: { so_number: string; before: number; removed: number; after: number; harvested?: number; earlier?: Record<string, number> }[];
 }
 
-/** Stock of every part just before / after this bid, frozen when it was confirmed. */
-export interface BidSnapshot { at: string; before: number; removed: number; after: number; parts: SnapshotRow[] }
+export interface LedgerBid { id: number; name: string; status: string; reserved_at: string | null; shipped_date: string | null }
+
+/** Stock of every part just before / after this bid, frozen when it was confirmed, with the
+ *  bids confirmed before it (`history`, oldest first). */
+export interface BidSnapshot {
+  at: string; before: number; removed: number; after: number; harvested?: number;
+  history?: LedgerBid[]; parts: SnapshotRow[];
+}
+
+/** Live ledger over all reserved / shipped bids: harvested − Σ bids = available. */
+export interface Ledger {
+  bids: LedgerBid[];
+  parts: {
+    key: string; part: string; manufacturer: string; item_group: string;
+    harvested: number; available: number; removed: Record<string, number>;
+    sos: { so_number: string; harvested: number; available: number; removed: Record<string, number> }[];
+  }[];
+}
 
 export interface Bid {
   id: number; name: string; bid_date: string | null;
@@ -109,6 +128,8 @@ export interface Bid {
   /** Page 1 data: per buyer line, which SO / pallets, before → after (draft: live; confirmed: snapshot). */
   sheet?: SheetLine[];
   snapshot?: BidSnapshot | null;
+  /** Current status of each bid in snapshot.history (column headers). */
+  history_status?: Record<string, string>;
   transcription?: unknown;
 }
 
@@ -154,5 +175,6 @@ export const bidApi = {
   discard: (id: number) => apiPost<Bid>(`/bids/${id}/discard/`, {}),
   retry: (id: number) => apiPost<Bid>(`/bids/${id}/retry/`, {}),
   inventory: () => apiGet<StockPart[]>('/bids/inventory/'),
+  ledger: () => apiGet<Ledger>('/bids/ledger/'),
   part: (key: string) => apiGet<{ part: string; containers: Container[] }>(`/bids/inventory/?part=${encodeURIComponent(key)}`),
 };

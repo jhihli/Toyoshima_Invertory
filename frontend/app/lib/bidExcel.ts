@@ -9,7 +9,7 @@ import type ExcelJS from 'exceljs';
 // Static import: a dynamic import('file-saver') has no named saveAs in the production build.
 import { saveAs } from 'file-saver';
 import { CIRCULAR_CENTER, HARVEST_STATE } from '@/app/lib/chipSlots';
-import type { Bid, PickRow, StockPart } from '@/app/lib/bidApi';
+import type { Bid, Ledger, PickRow, StockPart } from '@/app/lib/bidApi';
 
 const HDR_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF156082' } };
 const HDR_FONT: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -50,11 +50,87 @@ export async function exportRemainingStock(parts: StockPart[]) {
 const NUM = '#,##0';
 const SOLD_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDF3D6' } };
 
-/** Stock summary of one bid: every part before / removed / after, as frozen at confirm. */
+// ───────────────────────── ledger sheets (bid summary + stock ledger)
+type LedgerCol = { id: string; label: string; current?: boolean };
+type LedgerRow = { part: string; manufacturer: string; item_group: string; harvested: number;
+  removed: Record<string, number>; after: number; highlight: boolean;
+  sos: { so_number: string; harvested: number; removed: Record<string, number>; after: number }[] };
+
+const statusWord = (st: string | undefined) =>
+  st === 'shipped' ? 'shipped' : st === 'reserved' ? 'reserved' : st ? 'released' : '';
+const CURRENT_HDR_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB8860B' } };
+
+/** Two sheets — Summary (one row per part) and By SO — with: Part … Harvested | one column per
+ *  bid (oldest first) | the remainder. Every row adds up: harvested − Σ bids = remainder. */
+function ledgerSheets(workbook: ExcelJS.Workbook, title: string, meta: string, cols: LedgerCol[],
+                      rows: LedgerRow[], lastLabel: string) {
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  const head = (ws: ExcelJS.Worksheet, t: string, lead: string[]) => {
+    ws.addRow([t]).font = { bold: true, size: 13 };
+    ws.addRow([meta]).font = { color: { argb: 'FF6B6760' } };
+    ws.addRow([]);
+    const h = ws.addRow([...lead, 'Harvested', ...cols.map(c => `${c.label} removed`), lastLabel]);
+    styleHdr(h);
+    h.alignment = { wrapText: true, vertical: 'middle' };
+    h.height = 32;
+    cols.forEach((c, k) => { if (c.current) h.getCell(lead.length + 2 + k).fill = CURRENT_HDR_FILL; });
+    ws.views = [{ state: 'frozen', ySplit: 4, xSplit: lead.length }];
+    return h.number;
+  };
+  const numCols = (lead: number) => Array.from({ length: cols.length + 2 }, (_, k) => lead + 1 + k);
+  const colLetter = (n: number) => {          // 1 → A … 27 → AA (many bids → many columns)
+    let out = '';
+    for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) out = String.fromCharCode(65 + ((x - 1) % 26)) + out;
+    return out;
+  };
+  const totals = (ws: ExcelJS.Worksheet, lead: number, first: number, last: number, values: number[]) => {
+    const t = ws.addRow(['Total']);
+    t.font = { bold: true };
+    numCols(lead).forEach((c, k) => {
+      // Formula + cached result: Excel's Protected View shows the stored value, it does not recalculate.
+      t.getCell(c).value = { formula: `SUM(${colLetter(c)}${first}:${colLetter(c)}${last})`, result: values[k] };
+      t.getCell(c).numFmt = NUM;
+    });
+  };
+  const fillRow = (row: ExcelJS.Row, lead: number, highlight: boolean) => {
+    numCols(lead).forEach(c => { row.getCell(c).numFmt = NUM; });
+    cols.forEach((c, k) => { if (c.current) row.getCell(lead + 2 + k).font = { bold: true }; });
+    if (highlight) row.eachCell({ includeEmpty: true }, c => { c.fill = SOLD_FILL; });
+  };
+
+  const ws = workbook.addWorksheet('Summary');
+  ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 13 }, ...cols.map(() => ({ width: 17 })), { width: 15 }];
+  head(ws, title, ['Part', 'Manufacturer', 'Item Group']);
+  const first = ws.rowCount + 1;
+  for (const r of rows) {
+    const row = ws.addRow([r.part, titleWords(r.manufacturer), r.item_group, r.harvested,
+      ...cols.map(c => r.removed[c.id] || 0), r.after]);
+    fillRow(row, 3, r.highlight);
+  }
+  totals(ws, 3, first, ws.rowCount, [sum(rows.map(r => r.harvested)),
+    ...cols.map(c => sum(rows.map(r => r.removed[c.id] || 0))), sum(rows.map(r => r.after))]);
+
+  const so = workbook.addWorksheet('By SO');
+  so.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, ...cols.map(() => ({ width: 17 })), { width: 15 }];
+  head(so, `${title} — by SO`, ['Part', 'SO No.']);
+  const sFirst = so.rowCount + 1;
+  const all = rows.flatMap(r => r.sos);
+  for (const r of rows) {
+    r.sos.forEach((x, k) => {
+      const row = so.addRow([k === 0 ? r.part : '', x.so_number, x.harvested, ...cols.map(c => x.removed[c.id] || 0), x.after]);
+      fillRow(row, 2, r.highlight && cols.some(c => c.current && (x.removed[c.id] || 0) > 0));
+    });
+  }
+  totals(so, 2, sFirst, so.rowCount, [sum(all.map(x => x.harvested)),
+    ...cols.map(c => sum(all.map(x => x.removed[c.id] || 0))), sum(all.map(x => x.after))]);
+}
+
+/** Stock summary of one bid, as a ledger up to and including this bid (frozen at confirm, so it
+ *  never changes): Harvested | each earlier bid | this bid (highlighted) | After. Parts sold in
+ *  this bid first, in the Bid lines order; then the rest alphabetically. */
 export async function exportBidSummary(bid: Bid) {
   const snap = bid.snapshot;
   if (!snap) throw new Error('no snapshot');
-  // Parts sold in this bid first, in the Bid lines order; then the untouched ones, alphabetically.
   const lineOrder = new Map<string, number>();
   (bid.draft?.lines || []).forEach((l, i) => { if (l.part_key && !lineOrder.has(l.part_key)) lineOrder.set(l.part_key, i); });
   const parts = [...snap.parts].sort((a, b) => {
@@ -63,71 +139,45 @@ export async function exportBidSummary(bid: Bid) {
     if (sa === 0) return (lineOrder.get(a.key) ?? 1e9) - (lineOrder.get(b.key) ?? 1e9);
     return a.part.localeCompare(b.part);
   });
-  const ExcelJSMod = (await import('exceljs')).default;
-  const workbook = new ExcelJSMod.Workbook();
+  const name = bid.name || `Bid ${bid.id}`;
+  const cur = String(bid.id);
+  const cols: LedgerCol[] = [
+    ...(snap.history || []).map(h => ({ id: String(h.id), label: `${h.name} (${statusWord(bid.history_status?.[String(h.id)] ?? h.status)})` })),
+    { id: cur, label: `${name} (${statusWord(bid.status)})`, current: true },
+  ];
+  const harvested = (x: { before: number; harvested?: number; earlier?: Record<string, number> }) =>
+    x.harvested ?? x.before + Object.values(x.earlier || {}).reduce((a, b) => a + b, 0);
+  const rows: LedgerRow[] = parts.map(p => ({
+    part: p.part, manufacturer: p.manufacturer, item_group: p.item_group, highlight: p.removed > 0,
+    harvested: harvested(p), removed: { ...(p.earlier || {}), [cur]: p.removed }, after: p.after,
+    sos: p.sos.map(x => ({ so_number: x.so_number, harvested: harvested(x), removed: { ...(x.earlier || {}), [cur]: x.removed }, after: x.after })),
+  }));
   const confirmed = new Date(snap.at);
-  const stamp = `${confirmed.toISOString().slice(0, 10)} ${confirmed.toTimeString().slice(0, 5)}`;
   const meta = [
-    bid.bid_date && `Bid date ${bid.bid_date}`, `Confirmed ${stamp}`,
+    bid.bid_date && `Bid date ${bid.bid_date}`,
+    `Confirmed ${confirmed.toISOString().slice(0, 10)} ${confirmed.toTimeString().slice(0, 5)}`,
     bid.buyer && `Buyer ${bid.buyer}`, bid.po_number && `PO ${bid.po_number}`,
     bid.shipped_date && `Picked up ${bid.shipped_date}`,
+    'Bids up to and including this one',
   ].filter(Boolean).join('   ·   ');
-
-  const head = (ws: ExcelJS.Worksheet, title: string, cols: string[]) => {
-    ws.addRow([title]).font = { bold: true, size: 13 };
-    ws.addRow([meta]).font = { color: { argb: 'FF6B6760' } };
-    ws.addRow([]);
-    styleHdr(ws.addRow(cols));
-    ws.views = [{ state: 'frozen', ySplit: 4 }];
-  };
-  const name = bid.name || `Bid ${bid.id}`;
-
-  // ── Summary: one row per part (every part, sold or not)
-  const ws = workbook.addWorksheet('Summary');
-  ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 15 }, { width: 17 }, { width: 15 }];
-  head(ws, `${name} — Stock summary`, ['Part', 'Manufacturer', 'Item Group', 'Before', 'Removed', 'After']);
-  const first = ws.rowCount + 1;
-  for (const p of parts) {
-    const row = ws.addRow([p.part, titleWords(p.manufacturer), p.item_group, p.before, p.removed, p.after]);
-    [4, 5, 6].forEach(c => { row.getCell(c).numFmt = NUM; });
-    if (p.removed) {
-      row.eachCell(c => { c.fill = SOLD_FILL; });
-      row.getCell(5).font = { bold: true };
-    }
-  }
-  const last = ws.rowCount;
-  const tot = ws.addRow(['Total', '', '', 0, 0, 0]);
-  tot.font = { bold: true };
-  const sums = [snap.before, snap.removed, snap.after];
-  ['D', 'E', 'F'].forEach((col, i) => {
-    // Formula + cached result: Excel's Protected View shows the stored value, it does not recalculate.
-    tot.getCell(4 + i).value = { formula: `SUM(${col}${first}:${col}${last})`, result: sums[i] };
-    tot.getCell(4 + i).numFmt = NUM;
-  });
-
-  // ── By SO: the same, split per order
-  const so = workbook.addWorksheet('By SO');
-  so.columns = [{ width: 22 }, { width: 16 }, { width: 15 }, { width: 17 }, { width: 15 }];
-  head(so, `${name} — by SO`, ['Part', 'SO No.', 'Before', 'Removed', 'After']);
-  const sFirst = so.rowCount + 1;
-  for (const p of parts) {
-    p.sos.forEach((s, i) => {
-      const row = so.addRow([i === 0 ? p.part : '', s.so_number, s.before, s.removed, s.after]);
-      [3, 4, 5].forEach(c => { row.getCell(c).numFmt = NUM; });
-      if (s.removed) { row.eachCell(c => { c.fill = SOLD_FILL; }); row.getCell(4).font = { bold: true }; }
-    });
-  }
-  const sLast = so.rowCount;
-  const sTot = so.addRow(['Total', '', 0, 0, 0]);
-  sTot.font = { bold: true };
-  const soSums = [0, 0, 0];
-  for (const p of snap.parts) for (const x of p.sos) { soSums[0] += x.before; soSums[1] += x.removed; soSums[2] += x.after; }
-  ['C', 'D', 'E'].forEach((col, i) => {
-    sTot.getCell(3 + i).value = { formula: `SUM(${col}${sFirst}:${col}${sLast})`, result: soSums[i] };
-    sTot.getCell(3 + i).numFmt = NUM;
-  });
-
+  const ExcelJSMod = (await import('exceljs')).default;
+  const workbook = new ExcelJSMod.Workbook();
+  ledgerSheets(workbook, `${name} — Stock summary`, meta, cols, rows, 'After');
   await save(workbook, `Bid-summary-${name.replace(/[^\w-]+/g, '_')}.xlsx`);
+}
+
+/** Live stock ledger over every reserved / shipped bid (inventory tab). */
+export async function exportStockLedger(ledger: Ledger) {
+  const cols: LedgerCol[] = ledger.bids.map(b => ({ id: String(b.id), label: `${b.name} (${statusWord(b.status)})` }));
+  const rows: LedgerRow[] = ledger.parts.map(p => ({
+    part: p.part, manufacturer: p.manufacturer, item_group: p.item_group, harvested: p.harvested,
+    removed: p.removed, after: p.available, highlight: false,
+    sos: p.sos.map(x => ({ so_number: x.so_number, harvested: x.harvested, removed: x.removed, after: x.available })),
+  }));
+  const ExcelJSMod = (await import('exceljs')).default;
+  const workbook = new ExcelJSMod.Workbook();
+  ledgerSheets(workbook, 'Stock ledger', `As of ${today()}   ·   ${ledger.bids.length} bid(s), oldest first`, cols, rows, 'Available now');
+  await save(workbook, `Stock-ledger-${today()}.xlsx`);
 }
 
 /** The floor's pick list. `draft`: printed before the bid is confirmed (prepare the chips while

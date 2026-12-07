@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, useToast, thS, tdS } from '@/app/ui/components';
 import { bidApi, type Container, type StockPart } from '@/app/lib/bidApi';
-import { exportRemainingStock } from '@/app/lib/bidExcel';
+import { exportRemainingStock, exportStockLedger } from '@/app/lib/bidExcel';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
 import { ChevronIcon, DownloadIcon, SearchIcon, Stat, fmt, panel } from './parts';
 
@@ -61,6 +61,11 @@ export default function InventoryTab() {
           Only parts with stock left
         </label>
         <div style={{ flex: 1 }} />
+        <Button size="sm" icon={<DownloadIcon />} disabled={!parts?.length}
+          onClick={() => bidApi.ledger().then(exportStockLedger).catch(e => { console.error('export failed', e); toastRef.current('Export failed'); })}
+          title="Every part: harvested, what each bid took (oldest first), available now">
+          导出库存台账 / Stock ledger
+        </Button>
         <Button size="sm" icon={<DownloadIcon />} disabled={!parts?.some(p => p.available > 0)}
           onClick={() => parts && exportRemainingStock(parts).catch(e => { console.error('export failed', e); toastRef.current('Export failed'); })}
           title="Bid_Template_Chip format, Quantity = chips still for sale (plus a per-SO sheet)">

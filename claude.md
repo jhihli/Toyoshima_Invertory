@@ -364,7 +364,10 @@ scans; crops/prompt in both `product/bid_reader.py` and the agent's `profiles.py
   but not shown or checked.
 - Confirm freezes a stock snapshot of **every** part (and per SO): before / removed / after
   (`Bid.snapshot`, `bids.snapshot()`, cleared on release). The bid page's 汇总表 / Summary Excel is
-  built from it, so a bid's summary never changes when later bids take more.
+  built from it, so a bid's summary never changes when later bids take more. The snapshot also
+  freezes what each EARLIER bid took (`history`, per part/SO `earlier`), so the summary is a ledger
+  up to that bid: Harvested | one column per bid | After. The inventory tab's 库存台账 / Stock
+  ledger (`GET bids/ledger/`, `bids.ledger()`) is the same, live, over every reserved/shipped bid.
 - The per-SO MSFT export is unchanged; what is still for sale is exported from the inventory tab
   (Bid_Template_Chip format, Quantity = available).
 

@@ -120,6 +120,10 @@ def _full(request, b, draft=None):
     if b.status in ('reserved', 'shipped'):
         out['pick_list'] = bids.pick_list(b)
         out['snapshot'] = b.snapshot
+        # Current status of the earlier bids in the frozen history (for the column headers).
+        ids = [h['id'] for h in (b.snapshot or {}).get('history') or []]
+        status_now = dict(Bid.objects.filter(pk__in=ids).values_list('id', 'status'))
+        out['history_status'] = {str(i): status_now.get(i, 'deleted') for i in ids}
         out['sheet'] = bids.bid_sheet(b)
     return out
 
@@ -310,6 +314,13 @@ def bid_pick_list(request, pk):
     if b is None:
         return _not_found()
     return Response(bids.pick_list(b))
+
+
+@api_view(['GET'])
+@permission_classes(PERMS)
+def bid_ledger(request):
+    """Stock ledger: per part / SO harvested, each reserved or shipped bid's take, available now."""
+    return Response(bids.ledger())
 
 
 @api_view(['GET'])
