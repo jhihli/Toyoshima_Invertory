@@ -131,6 +131,14 @@ class BuildDraftTests(Cl2Fixture):
         self.assertEqual((l['part'], l['brand'], l['part_source']), ('SR3HG', 'Intel', 'candidate'))
         self.assertIn('part', l['yellow'])
 
+    def test_a_loosely_similar_known_part_is_only_suggested_not_taken(self):
+        self.scan.transcription['lines'].append({
+            'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'D9T6Q', 'model_confidence': 'low',
+            'qty': 50, 'qty_confidence': 'high', 'model_candidates': ['D9MNQ']})
+        l = self.line(self.draft(), 8)
+        self.assertEqual(l['part'], 'D9T6Q')
+        self.assertIn('D9MNQ', l['candidates'])
+
     def test_board_written_twice_is_a_variant_to_name_not_merged(self):
         t = self.scan.transcription
         t['header_groups'].append({'mpn_text': '841631-001', 'mpn_confidence': 'low', 'board_qty': 95,

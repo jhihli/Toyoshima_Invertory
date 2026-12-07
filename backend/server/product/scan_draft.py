@@ -42,7 +42,7 @@ from .models import (
 from .scan_match import (
     norm, fuzzy_key, mpn_key, same_part, similarity, capacity_class, decode_capacity, parse_weight,
 )
-from .scan_local import header_parts
+from .scan_local import header_parts, candidate_score, AUTO_PICK
 
 NEAR_MPN = 0.8          # best MPN similarity at/above which it is pre-selected (yellow)
 SUGGEST_MPN = 0.6       # MPN names at/above this are offered as suggestions
@@ -380,6 +380,7 @@ def _resolve_part(text, candidates, cat, sheet_parts=()):
     e = cat.find(text)
     if e:
         return e['part'], 'catalog'
+    candidates = [c for c in candidates if candidate_score(text, c) >= AUTO_PICK]   # the rest stay suggestions
     for c in candidates:
         e = cat.find(c)
         if e:

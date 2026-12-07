@@ -50,7 +50,10 @@ PROMPTS = {
 # I/S/O fold, because this is only for suggesting, never for deciding).
 _HAND_FOLD = str.maketrans({'I': '1', 'L': '1', 'S': '5', 'O': '0', 'Q': '0', 'D': '0',
                             'G': '6', 'B': '8', 'Z': '2'})
-CANDIDATE_MIN = 0.6
+CANDIDATE_MIN = 0.6     # offered as a suggestion
+# Taken in place of the reading only when nearly the same after the look-alike fold: on a
+# sheet of many different chips, D9TGQ is not D9MNQ and H5TC4G63DFR is not H5TC2G63GFR.
+AUTO_PICK = 0.85
 # The barcode stickers are stuck over the brand column and often hide the first letter or
 # two of the part number; a reading that is a known part minus its start is a strong candidate.
 COVERED_MIN_LEN, COVERED_MAX, COVERED_SCORE = 6, 2, 0.95
@@ -62,19 +65,24 @@ def hand_key(s):
     return re.sub(r'[^0-9A-Z]', '', (s or '').upper()).translate(_HAND_FOLD)
 
 
+def candidate_score(text, name):
+    """How likely the handwriting `text` is the known part `name` (0..1)."""
+    k, nk = hand_key(text), hand_key(name)
+    if not k or not nk:
+        return 0.0
+    r = 1.0 if nk == k else SequenceMatcher(None, k, nk).ratio()
+    if r < 1.0 and len(k) >= COVERED_MIN_LEN and 0 < len(nk) - len(k) <= COVERED_MAX and nk.endswith(k):
+        r = max(r, COVERED_SCORE)   # first letter(s) under a barcode sticker: 4B1G1646G… = K4B1G1646G…
+    return r
+
+
 def candidates(text, known, limit=3):
     """Known part names closest to `text` under the handwriting fold, best first."""
-    k = hand_key(text)
-    if not k:
+    if not hand_key(text):
         return []
     scored = []
     for name in known:
-        nk = hand_key(name)
-        if not nk:
-            continue
-        r = 1.0 if nk == k else SequenceMatcher(None, k, nk).ratio()
-        if r < 1.0 and len(k) >= COVERED_MIN_LEN and 0 < len(nk) - len(k) <= COVERED_MAX and nk.endswith(k):
-            r = max(r, COVERED_SCORE)   # first letter(s) under a barcode sticker: 4B1G1646G… = K4B1G1646G…
+        r = candidate_score(text, name)
         if r >= CANDIDATE_MIN:
             scored.append((r, name))
     scored.sort(key=lambda x: (-x[0], x[1]))
