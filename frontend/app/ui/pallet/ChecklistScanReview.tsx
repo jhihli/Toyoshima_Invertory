@@ -42,8 +42,12 @@ function mpnWhy(m: DraftMpn) {
         ? `MPN: “${m.text}” is written twice on this sheet. The second one is a different board — usually a made-up number such as ${m.text}-X for boards with other chips. Type its name below, or pick it if it already exists.`
       : m.match === 'new'
         ? `MPN: “${m.text}” is not in the catalog — confirming creates it as a new MPN. Pick an existing one if it is a spelling variant.`
-        : 'MPN: the handwriting in the header was hard to read — check the board type.'),
-    y('board_qty') && !conflict && (m.board_qty == null
+        : m.inferred
+          ? 'MPN: not written on the sheet — picked from the parts on its lines. Check the board type.'
+          : 'MPN: the handwriting in the header was hard to read — check the board type.'),
+    y('board_qty') && !conflict && !m.mixed && (m.inferred
+      ? 'Boards: taken from the quantity on its line — check the number.'
+      : m.board_qty == null
       ? 'Boards: no board count was read from the header — type it in.'
       : 'Boards: the board count was hard to read — check the number.'),
   ];
@@ -372,10 +376,13 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
         </label>
         <label style={{ display: 'block' }}>
           <span style={miniLabel}>Boards</span>
-          <input inputMode="numeric" value={qty} disabled={readOnly}
+          <input inputMode="numeric" value={m.mixed ? '' : qty} disabled={readOnly || m.mixed}
+            placeholder={m.mixed ? '不计' : undefined}
+            title={m.mixed ? '杂项板不计板数 · A mixed-device board has no board count' : undefined}
             onChange={e => setQty(e.target.value.replace(/[^\d]/g, ''))}
             onBlur={() => { const n = qty === '' ? null : Number(qty); if (n !== m.board_qty) onOverride({ board_qty: n }); }}
-            style={{ ...fieldSty, width: '100%', background: y('board_qty') ? YELLOW : 'var(--surface)' }} />
+            style={{ ...fieldSty, width: '100%', background: m.mixed ? 'var(--surface-2, #f1efea)' : y('board_qty') ? YELLOW : 'var(--surface)',
+                     cursor: m.mixed ? 'not-allowed' : undefined }} />
         </label>
       </div>
       {m.mpn_id == null && (
