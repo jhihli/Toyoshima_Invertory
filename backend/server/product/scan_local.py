@@ -90,6 +90,21 @@ def _cells(line):
     return [c.strip() for c in line.split('|')]
 
 
+def _qty(s):
+    """Handwritten quantity → (number, sure). '255+2' is added up but not sure."""
+    nums = [int(n) for n in re.findall(r'\d+', s or '')]
+    if not nums:
+        return None, False
+    if '+' in (s or '') and len(nums) > 1:
+        return sum(nums), False
+    return nums[0], True
+
+
+# The header prompt's own example (see PROMPTS['header']). With an empty header the model
+# sometimes echoes it back as board types; a group listing all of these items is that echo.
+_PROMPT_ECHO_ITEMS = {'SLKM8', '1G', '2G', 'AL', 'ASPEEDAST2400'}
+
+
 def parse_label(text):
     out = {'so_number': '', 'pallet_barcode': '', 'weight_text': '', 'confidence': 'high'}
     for line in (text or '').splitlines():
@@ -138,6 +153,8 @@ def parse_header(text, known):
                 items[-1]['count'] = count
         # The same board number twice is NOT merged: the writer makes up a variant number
         # (841631-001-X) for boards with other chips, and the reader may drop that suffix.
+        if _PROMPT_ECHO_ITEMS <= {re.sub(r'[^0-9A-Z]', '', i['text'].upper()) for i in items}:
+            continue      # the prompt's example, not the sheet (an empty header)
         groups.append({'mpn_text': cells[0], 'mpn_confidence': 'low',
                        'board_qty': qty, 'board_qty_confidence': 'high' if qty is not None else 'low',
                        'items': items})
@@ -163,18 +180,20 @@ def parse_table(text, column, known):
         if len(cells) < 3 or not cells[0].lstrip().startswith('#'):
             continue
         idx = _int(cells[0])
+        if len(cells) == 3 and re.fullmatch(r'[\d\s+]+', cells[2]):
+            cells = [cells[0], '', cells[1], cells[2]]     # "#2 | NQ356 | 356": no brand cell
         brand, model = cells[1], ' '.join(cells[2].split())
         if brand.upper() in STICKER_TEXT:      # the label sticker sits on the brand column
             brand = ''
         if not model and re.search(r'\d', brand):        # "#4 | D9SFT |  | 143": part in the brand cell
             brand, model = '', ' '.join(brand.split())
-        qty = _int(cells[3]) if len(cells) > 3 else None
+        qty, qty_sure = _qty(cells[3]) if len(cells) > 3 else (None, False)
         cands = candidates(model, known)
         exact = bool(cands) and hand_key(cands[0]) == hand_key(model) and cands[0].upper() == model.upper()
         lines.append({
             'index': idx, 'column': column, 'brand_text': brand, 'model_text': model,
             'model_confidence': 'high' if exact else 'low', 'qty': qty,
-            'qty_confidence': 'high' if qty is not None else 'low',
+            'qty_confidence': 'high' if qty is not None and qty_sure else 'low',
             'model_candidates': [] if exact else cands,
         })
     return lines

@@ -272,6 +272,18 @@ class ScanLocalParsingTests(TestCase):
         self.assertEqual([i['text'] for i in g[0]['items']], ['SLKM8', 'INTEL SR3HG', '1G'])
         self.assertEqual([i['text'] for i in g[1]['items']], ['SLKM8', 'EP4CE1SF23C9LN', '1G'])
 
+    def test_empty_header_echoing_the_prompt_example_gives_no_board_types(self):
+        echo = ('841631-001 | 1 | SLKM8, 1G, 2G, AL, ASPEED AST2400\n'
+                'X898568 | 2 | SLKM8, 1G, 2G, AL, ASPEED AST2400')
+        self.assertEqual(self.sl.parse_header(echo, ['SLKM8']), [])
+        self.assertEqual(len(self.sl.parse_header('841631-001 | 95 | SLKM8, 1G, AL', ['SLKM8'])), 1)
+
+    def test_row_without_a_brand_cell_and_a_sum_qty(self):
+        got = self.sl.parse_table('#2 | NQ356 | 356\n#3 | TOSHIBA THGBR2G5D1JA00 | 255+2\n#4 | MXIC | MX29GL128 | 85',
+                                  'left', [])
+        self.assertEqual([(l['brand_text'], l['model_text'], l['qty'], l['qty_confidence']) for l in got], [
+            ('', 'NQ356', 356, 'high'), ('', 'TOSHIBA THGBR2G5D1JA00', 257, 'low'), ('MXIC', 'MX29GL128', 85, 'high')])
+
     def test_sticker_covering_the_brand_column_and_first_letter(self):
         got = self.sl.parse_table('#8 | MSFT | 4B161646G-BCKO | 75', 'left', ['K4B1G1646G-BCK0', 'D9SFT'])
         self.assertEqual(got[0]['brand_text'], '')
