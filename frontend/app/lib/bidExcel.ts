@@ -54,6 +54,15 @@ const SOLD_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { 
 export async function exportBidSummary(bid: Bid) {
   const snap = bid.snapshot;
   if (!snap) throw new Error('no snapshot');
+  // Parts sold in this bid first, in the Bid lines order; then the untouched ones, alphabetically.
+  const lineOrder = new Map<string, number>();
+  (bid.draft?.lines || []).forEach((l, i) => { if (l.part_key && !lineOrder.has(l.part_key)) lineOrder.set(l.part_key, i); });
+  const parts = [...snap.parts].sort((a, b) => {
+    const sa = a.removed > 0 ? 0 : 1, sb = b.removed > 0 ? 0 : 1;
+    if (sa !== sb) return sa - sb;
+    if (sa === 0) return (lineOrder.get(a.key) ?? 1e9) - (lineOrder.get(b.key) ?? 1e9);
+    return a.part.localeCompare(b.part);
+  });
   const ExcelJSMod = (await import('exceljs')).default;
   const workbook = new ExcelJSMod.Workbook();
   const confirmed = new Date(snap.at);
@@ -78,7 +87,7 @@ export async function exportBidSummary(bid: Bid) {
   ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 15 }, { width: 17 }, { width: 15 }];
   head(ws, `${name} — Stock summary`, ['Part', 'Manufacturer', 'Item Group', 'Before', 'Removed', 'After']);
   const first = ws.rowCount + 1;
-  for (const p of snap.parts) {
+  for (const p of parts) {
     const row = ws.addRow([p.part, titleWords(p.manufacturer), p.item_group, p.before, p.removed, p.after]);
     [4, 5, 6].forEach(c => { row.getCell(c).numFmt = NUM; });
     if (p.removed) {
@@ -101,7 +110,7 @@ export async function exportBidSummary(bid: Bid) {
   so.columns = [{ width: 22 }, { width: 16 }, { width: 15 }, { width: 17 }, { width: 15 }];
   head(so, `${name} — by SO`, ['Part', 'SO No.', 'Before', 'Removed', 'After']);
   const sFirst = so.rowCount + 1;
-  for (const p of snap.parts) {
+  for (const p of parts) {
     p.sos.forEach((s, i) => {
       const row = so.addRow([i === 0 ? p.part : '', s.so_number, s.before, s.removed, s.after]);
       [3, 4, 5].forEach(c => { row.getCell(c).numFmt = NUM; });
