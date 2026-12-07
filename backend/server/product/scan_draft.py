@@ -578,26 +578,35 @@ def _infer_groups(lines, current_on_pallet):
     """Board types for a sheet with none written. Candidates: the pallet's own board types,
     else every catalog MPN. A part found on exactly one ordinary board type (one with a
     per-board count), on no catch-all and not a memory part goes to that board, with its line qty as the board
-    count (one per board, yellow); everything else goes to the catch-all board — an MPN whose
-    chips are all variable-qty, like DEVICE-MIXED — the one already holding most of them."""
+    count (one per board, yellow) — but only when every fixed-count, non-memory slot of that
+    board is on the sheet (one FPGA shared with another switch doesn't make a mixed sheet that
+    board). Other parts that board already holds (its memory, its RAM sticks) go with it.
+    Everything else goes to the catch-all board — an MPN whose chips are all variable-qty, like
+    DEVICE-MIXED — the one already holding most of them."""
     parts = [l for l in lines if l['part']]
     if not parts:
         return []
     chips = Chip.objects.exclude(mpn=None)
     if current_on_pallet:
         chips = chips.filter(mpn_id__in=list(current_on_pallet))
-    holders, mpn_chips, names, memory = {}, {}, {}, set()
-    for mid, name, part, var, slot in chips.values_list('mpn_id', 'mpn__name', 'chip_mpn', 'variable_qty', 'slot_group'):
+    holders, mpn_chips, names, memory, slots = {}, {}, {}, set(), {}
+    rows = list(chips.values_list('mpn_id', 'mpn__name', 'chip_mpn', 'variable_qty', 'slot_group'))
+    for mid, name, part, var, slot in rows:
         names[mid] = name
         mpn_chips.setdefault(mid, []).append(var)
         holders.setdefault(fuzzy_key(part), set()).add(mid)
         if capacity_class(slot or ''):
             memory.add(fuzzy_key(part))     # memory sits on many boards: it never names one
+    for mid, name, part, var, slot in rows:
+        k = fuzzy_key(part)
+        if k and not var and k not in memory:   # the board's fixed-count, non-memory slots
+            slots.setdefault(mid, {}).setdefault((slot or '').strip().upper() or k, set()).add(k)
     if current_on_pallet:
         for mid, r in current_on_pallet.items():
             names.setdefault(mid, r.mpn.name)
     mixed = {mid for mid, v in mpn_chips.items() if v and all(v)}
 
+    on_sheet = {fuzzy_key(l['part']) for l in parts}
     board_of, to_mixed = {}, []
     for l in parts:
         h = holders.get(fuzzy_key(l['part']), set())
@@ -606,10 +615,21 @@ def _infer_groups(lines, current_on_pallet):
             board_of.setdefault(next(iter(ordinary)), []).append(l)
         else:
             to_mixed.append(l)
+    for mid in list(board_of):
+        if not all(ks & on_sheet for ks in slots.get(mid, {}).values()):
+            to_mixed += board_of.pop(mid)       # part of that board's chips only: not that board
+    for l in list(to_mixed):
+        h = holders.get(fuzzy_key(l['part']), set()) & set(board_of)
+        if len(h) == 1:                         # memory / a RAM stick of a board found above
+            board_of[next(iter(h))].append(l)
+            to_mixed.remove(l)
+    to_mixed.sort(key=lambda l: (l['index'] is None, l['index'] or 0))
 
     groups = []
     for mid, ls in board_of.items():
-        qtys = [l['qty'] for l in ls if l['qty'] is not None]
+        fixed = [l for l in ls if fuzzy_key(l['part']) not in memory and not l.get('capacity')
+                 and any(fuzzy_key(l['part']) in ks for ks in slots.get(mid, {}).values())]
+        qtys = [l['qty'] for l in (fixed or ls) if l['qty'] is not None]
         groups.append({'mpn_id': mid, 'mpn_text': names[mid], 'mpn_confidence': 'low', 'mixed': False,
                        'board_qty': max(qtys) if qtys else None, 'board_qty_confidence': 'low',
                        'items': [{'text': l['part'], 'confidence': 'high'} for l in ls]})

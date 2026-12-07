@@ -164,6 +164,41 @@ class BuildDraftTests(Cl2Fixture):
         # every line is linked to a chip (so it is stock)
         self.assertEqual(self.pallet.checklists.exclude(model='').filter(chip=None).count(), 0)
 
+    def _switch_catalog(self):
+        mixed = MPN.objects.create(name='DEVICE-MIXED')
+        Chip.objects.create(mpn=mixed, chip_mpn='16GB 2RX4 PC3', variable_qty=True)
+        sw = MPN.objects.create(name='DCS-7060CX-32S')
+        for part in ('BCM56960B1KFSBG', 'EP4CGX30CF23C8N'):
+            Chip.objects.create(mpn=sw, chip_mpn=part)
+        for part in ('THGBMFG6C1LBAIL', 'JY995'):
+            Chip.objects.create(mpn=sw, chip_mpn=part, slot_group='1G')
+        Chip.objects.create(mpn=sw, chip_mpn='RAM-8G-PC3', variable_qty=True)
+        line = lambda i, part, qty: {'index': i, 'column': 'left', 'brand_text': '', 'model_text': part,
+                                     'model_confidence': 'high', 'qty': qty, 'qty_confidence': 'high',
+                                     'model_candidates': []}
+        self.scan.transcription['header_groups'] = []
+        return line
+
+    def test_inferred_board_takes_its_memory_and_ram_too(self):
+        """S05-000657 pallets 1-10 (network switches): every chip is DCS-7060CX-32S's."""
+        line = self._switch_catalog()
+        self.scan.transcription['lines'] = [
+            line(1, 'BCM56960B1KFSBG', 35), line(2, 'EP4CGX30CF23C8N', 36), line(3, 'RAM-8G-PC3', 33),
+            line(4, 'THGBMFG6C1LBAIL', 17), line(5, 'JY995', 12)]
+        d = self.draft()
+        self.assertEqual([(m['name'], m['board_qty']) for m in d['mpns']], [('DCS-7060CX-32S', 36)])
+        self.assertTrue(all(c['exists'] for c in d['mpns'][0]['chips']))
+
+    def test_a_board_with_only_some_of_its_chips_is_not_inferred(self):
+        """Pallet 11: an FPGA of DCS-7060CX-32S among other switches' chips is a mixed sheet."""
+        line = self._switch_catalog()
+        self.scan.transcription['lines'] = [
+            line(1, 'BCM56830A2KFSBG', 40), line(2, 'EP4CGX30CF23C8N', 39), line(3, 'JY995', 11)]
+        d = self.draft()
+        self.assertEqual([m['name'] for m in d['mpns']], ['DEVICE-MIXED'])
+        self.assertEqual([c['part'] for c in d['mpns'][0]['chips'] if not c['exists']],
+                         ['BCM56830A2KFSBG', 'EP4CGX30CF23C8N', 'JY995'])
+
     def test_ng_under_a_sticker_becomes_an_ng_line_after_the_last_one(self):
         from product.models import PalletChipNG
         self.scan.transcription['lines'][3]['ng_qty'] = 5      # #4 D9SFT, '不良 5' under it
