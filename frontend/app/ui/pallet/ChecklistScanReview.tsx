@@ -437,6 +437,13 @@ const ACTION_HINT: Record<DraftLine['action'], string> = {
   create: 'No such sticker in the system yet — Confirm adds it as a new line.',
   flag: 'This line cannot be saved as it is — see the red note.',
 };
+const ACTION_TAG: Record<DraftLine['action'], React.CSSProperties> = {
+  fill: {},
+  same: { background: 'var(--surface-2)', color: 'var(--ink-3)', border: '1px solid var(--hair)' },
+  create: { background: '#e6f2ea', color: '#2f6b45', border: '1px solid #bcdcc7' },
+  conflict: { background: '#f5eedf', color: '#8a6420', border: '1px solid #e4d9b6' },
+  flag: { background: '#f3e2dd', color: 'var(--err)', border: '1px solid #e4c4bb' },
+};
 const CAPACITY_SOURCE: Record<string, string> = {
   catalog: '型号库', dictionary: '对照表', decoded: '从型号推算', owner: '手动选择',
 };
@@ -559,7 +566,7 @@ function LinesSection({ draft, readOnly, isMobile, catalog, onChoose, onOverride
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {!isMobile && draft.lines.length > 0 && (
           <div style={{ ...LINE_GRID, fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', textTransform: 'uppercase', letterSpacing: '0.05em', padding: '0 8px 8px', borderBottom: '1px solid var(--hair-strong)' }}>
-            <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span><span>确认后</span>
+            <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span>
           </div>
         )}
         {draft.lines.map((l, i) => (
@@ -618,17 +625,24 @@ function LineRow({ l, readOnly, isMobile, classes, onBoards, catalog, onChoose, 
         <label style={isMobile ? { gridColumn: '1 / span 2' } : undefined}>
           {isMobile && <span style={miniLabel}>Memory</span>}
           <select value={l.capacity ?? ''} disabled={!editable || !l.part}
+            title={l.capacity && l.capacity_source ? `${l.capacity} 来自${CAPACITY_SOURCE[l.capacity_source] ?? l.capacity_source}` : undefined}
             onChange={e => onOverride({ capacity: { [l.part]: e.target.value } })}
             style={{ ...fieldSty, width: '100%', background: y('capacity') ? YELLOW : 'var(--surface)' }}>
             <option value="">—</option>
             {capChoices.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <div style={{ fontSize: 12, color: red ? 'var(--err)' : 'var(--ink-3)', alignSelf: 'center', lineHeight: 1.3 }}>
-          <b style={{ fontWeight: 600, cursor: 'help' }} title={ACTION_HINT[l.action]}>{ACTION_TEXT[l.action]}</b>
-          {l.capacity_source && l.capacity && <div style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{l.capacity} 来自{CAPACITY_SOURCE[l.capacity_source] ?? l.capacity_source}</div>}
-        </div>
       </div>
+      {/* "Fill an empty label" is the normal case (counted in the section title); only the
+          others get a tag, so the lines that need a look stand out. */}
+      {l.action !== 'fill' && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6, paddingLeft: isMobile ? 0 : 48, fontSize: 12 }}>
+          <span style={{ ...ACTION_TAG[l.action], padding: '1px 8px', borderRadius: 10, fontWeight: 700, whiteSpace: 'nowrap' }}>
+            {ACTION_TEXT[l.action]}
+          </span>
+          <span style={{ color: 'var(--ink-3)' }}>{ACTION_HINT[l.action]}</span>
+        </div>
+      )}
       {!y('part') && l.raw_model && l.raw_model !== l.part && (
         <div style={{ fontSize: 11, color: 'var(--ink-4)', marginTop: 3, paddingLeft: isMobile ? 0 : 44 }}>read “{l.raw_model}”{l.brand ? ` · ${l.brand}` : ''}</div>
       )}
@@ -738,7 +752,7 @@ const miniLabel: React.CSSProperties = { display: 'block', fontSize: 12.5, fontW
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
 const LINE_GRID: React.CSSProperties = {
-  display: 'grid', gap: 12, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 84px 88px 130px',
+  display: 'grid', gap: 12, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 96px 96px',
 };
 
 /** Full-screen photo: fit to screen, or 1.5× / 2× / 3× to compare the handwriting; drag-scroll, rotate. */
