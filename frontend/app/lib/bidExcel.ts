@@ -72,7 +72,7 @@ function ledgerSheets(workbook: ExcelJS.Workbook, title: string, meta: string, c
     const h = ws.addRow([...lead, 'Harvested', ...cols.map(c => `${c.label} removed`), lastLabel]);
     styleHdr(h);
     h.alignment = { wrapText: true, vertical: 'middle' };
-    h.height = 32;
+    h.height = 48;                                 // bid names wrap onto three lines
     cols.forEach((c, k) => { if (c.current) h.getCell(lead.length + 2 + k).fill = CURRENT_HDR_FILL; });
     ws.views = [{ state: 'frozen', ySplit: 4, xSplit: lead.length }];
     return h.number;
@@ -99,7 +99,7 @@ function ledgerSheets(workbook: ExcelJS.Workbook, title: string, meta: string, c
   };
 
   const ws = workbook.addWorksheet('Summary');
-  ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 13 }, ...cols.map(() => ({ width: 17 })), { width: 15 }];
+  ws.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, { width: 13 }, ...cols.map(() => ({ width: 20 })), { width: 15 }];
   head(ws, title, ['Part', 'Manufacturer', 'Item Group']);
   const first = ws.rowCount + 1;
   for (const r of rows) {
@@ -111,15 +111,17 @@ function ledgerSheets(workbook: ExcelJS.Workbook, title: string, meta: string, c
     ...cols.map(c => sum(rows.map(r => r.removed[c.id] || 0))), sum(rows.map(r => r.after))]);
 
   const so = workbook.addWorksheet('By SO');
-  so.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, ...cols.map(() => ({ width: 17 })), { width: 15 }];
+  so.columns = [{ width: 22 }, { width: 16 }, { width: 13 }, ...cols.map(() => ({ width: 20 })), { width: 15 }];
   head(so, `${title} — by SO`, ['Part', 'SO No.']);
   const sFirst = so.rowCount + 1;
   const all = rows.flatMap(r => r.sos);
   for (const r of rows) {
+    const firstRow = so.rowCount + 1;
     r.sos.forEach((x, k) => {
       const row = so.addRow([k === 0 ? r.part : '', x.so_number, x.harvested, ...cols.map(c => x.removed[c.id] || 0), x.after]);
       fillRow(row, 2, r.highlight && cols.some(c => c.current && (x.removed[c.id] || 0) > 0));
     });
+    if (r.sos.length) frame(so, firstRow, so.rowCount, 3 + cols.length + 1);   // one frame per part
   }
   totals(so, 2, sFirst, so.rowCount, [sum(all.map(x => x.harvested)),
     ...cols.map(c => sum(all.map(x => x.removed[c.id] || 0))), sum(all.map(x => x.after))]);
