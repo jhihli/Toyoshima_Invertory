@@ -250,7 +250,11 @@ Key field notes:
   board). **Memory slots are named by capacity class: `1G`, `2G`, …** (migration 0057 renamed
   every `Memory` to `1G`): memory of one capacity is mixed after cutting and counted per class,
   CPU-type parts (SLKM8, EP4CE15F23C9LN, AST2400) per part number. `Pallet.checklist_check()`
-  reconciles per slot on that basis. Blank = the chip is its own slot. Nothing pre-fills it.
+  reconciles per slot on that basis. Blank = the chip is its own slot, unless its name is a slot
+  group (SR3HG grouped `SLKM8` puts an ungrouped SLKM8 in that slot). Only a photo scan pre-fills it:
+  header items whose written counts are each below the board count and add up to it (95 boards:
+  SLKM8 74 + SR3HG 21) become one slot on the new chips (`scan_draft._mark_alternates`). A board
+  number written twice is a made-up variant (841631-001-X) — never merged; the owner names it.
 - `Box.pallet` — FK to `Pallet` (`related_name='boxes'`), DB table `box`
 
 ### Barcode composition

@@ -116,16 +116,26 @@ def parse_header(text, known):
         items = []
         for raw in (cells[2].split(',') if len(cells) > 2 else []):
             t = ' '.join(raw.split())
-            if not t or re.fullmatch(r'[\d\s.]+', t):     # "SLKM8 74": the count beside an item
+            if not t:
                 continue
+            if re.fullmatch(r'\d+', t):          # "SLKM8, 74": the count written beside the item
+                if items:
+                    items[-1]['count'] = int(t)
+                continue
+            m = re.fullmatch(r'(.*\S)\s+(\d+)', t)   # "SLKM8 74" in one cell
+            count = None
+            if m and not re.fullmatch(r'[\d\s.]+', m.group(1)):
+                t, count = m.group(1), int(m.group(2))
             if re.fullmatch(r'\d+(\.\d+)?\s*[GMT]B?', t, re.I) or len(t) <= 3:
                 items.append({'text': t, 'confidence': 'high'})      # 1G / 2G / AL as written
-                continue
-            best = candidates(t, known, limit=1)
-            if best and hand_key(best[0]) != hand_key(t):
-                items.append({'text': best[0], 'confidence': 'low'})  # 52Ka8 → SLKM8
             else:
-                items.append({'text': best[0] if best else t, 'confidence': 'high' if best else 'low'})
+                best = candidates(t, known, limit=1)
+                if best and hand_key(best[0]) != hand_key(t):
+                    items.append({'text': best[0], 'confidence': 'low'})  # 52Ka8 → SLKM8
+                else:
+                    items.append({'text': best[0] if best else t, 'confidence': 'high' if best else 'low'})
+            if count is not None:
+                items[-1]['count'] = count
         # The same board number twice is NOT merged: the writer makes up a variant number
         # (841631-001-X) for boards with other chips, and the reader may drop that suffix.
         groups.append({'mpn_text': cells[0], 'mpn_confidence': 'low',

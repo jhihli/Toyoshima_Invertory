@@ -149,6 +149,24 @@ class BuildDraftTests(Cl2Fixture):
         d = self.draft(overrides={'mpns': {second['key']: {'new_name': 'SP#841631-001'}}})
         self.assertTrue(any('both named' in e for e in d['errors']))
 
+    def test_counts_adding_up_to_the_boards_make_alternates_of_one_slot(self):
+        t = self.scan.transcription
+        t['header_groups'].append({'mpn_text': '841631-001-X', 'mpn_confidence': 'low', 'board_qty': 95,
+                                   'board_qty_confidence': 'high',
+                                   'items': [{'text': 'SLKM8', 'confidence': 'high', 'count': 74},
+                                             {'text': 'INTEL SR3HG', 'confidence': 'low', 'count': 21},
+                                             {'text': '1G', 'confidence': 'high', 'count': 95}]})
+        t['lines'].append({'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'SR3HG',
+                           'model_confidence': 'high', 'qty': 21, 'qty_confidence': 'high', 'model_candidates': []})
+        m = self.mpn(self.draft(), '841631-001-X')
+        groups = {c['part']: c['slot_group'] for c in m['chips']}
+        self.assertEqual((groups['SLKM8'], groups['SR3HG']), ('SLKM8', 'SLKM8'))
+        self.assertEqual(groups['D9SFT'], '1G')
+        # counts that do not add up to the boards: nothing is grouped
+        t['header_groups'][-1]['items'][1]['count'] = 20
+        groups = {c['part']: c['slot_group'] for c in self.mpn(self.draft(), '841631-001-X')['chips']}
+        self.assertEqual((groups['SLKM8'], groups['SR3HG']), ('', ''))
+
     def test_mpns_match_ignoring_sp_prefix_and_near_names_are_yellow(self):
         d = self.draft()
         m = self.mpn(d, '841631-001')

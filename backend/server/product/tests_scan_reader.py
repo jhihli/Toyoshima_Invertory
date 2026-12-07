@@ -264,6 +264,11 @@ class ScanLocalParsingTests(TestCase):
                                  '841631-001 | 144 | SLKM8, ALTEPA EP4CE5F23, 144, 1G, 144',
                                  ['SLKM8', 'EP4CE1SF23C9LN'])
         self.assertEqual([x['board_qty'] for x in g], [95, 144])
+        self.assertEqual([(i['text'], i.get('count')) for i in g[0]['items']],
+                         [('SLKM8', 74), ('INTEL SR3HG', 21), ('1G', 95)])
+        one_cell = self.sl.parse_header('841631-001-X | 95 | SLKM8 74, INTEL SR3HG 21, 1G', ['SLKM8'])
+        self.assertEqual([(i['text'], i.get('count')) for i in one_cell[0]['items']],
+                         [('SLKM8', 74), ('INTEL SR3HG', 21), ('1G', None)])
         self.assertEqual([i['text'] for i in g[0]['items']], ['SLKM8', 'INTEL SR3HG', '1G'])
         self.assertEqual([i['text'] for i in g[1]['items']], ['SLKM8', 'EP4CE1SF23C9LN', '1G'])
 

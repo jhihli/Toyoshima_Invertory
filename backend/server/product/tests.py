@@ -1378,6 +1378,16 @@ class ChecklistCheckTests(TestCase):
             'SLKM8': (386, 386, 'ok'), '1G': (386, 386, 'ok'), 'EP4CE1SF23C9LN': (355, 355, 'ok'),
         })
 
+    def test_alternate_grouped_under_an_ungrouped_parts_name_shares_its_slot(self):
+        """841631-001-X: 95 boards, SLKM8 on 74 of them, SR3HG on 21 (slot group 'SLKM8')."""
+        x = MPN.objects.create(name='841631-001-X')
+        Chip.objects.create(mpn=x, chip_mpn='SLKM8', slot_group='SLKM8')
+        Chip.objects.create(mpn=x, chip_mpn='SR3HG', slot_group='SLKM8')
+        PalletMPN.objects.create(pallet=self.p, mpn=x, board_qty=95)
+        self.fill(slkm8=386 + 74)
+        self.line('SR3HG', 21)
+        self.assertEqual(self.slots(self.p.checklist_check())['SLKM8'], (386 + 95, 386 + 95, 'ok'))
+
     def test_short_slot_is_a_mismatch(self):
         self.fill(slkm8=380)
         c = self.p.checklist_check()

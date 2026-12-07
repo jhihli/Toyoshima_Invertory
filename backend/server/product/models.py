@@ -209,8 +209,12 @@ class Pallet(models.Model):
                 elif (c.slot_group or '').strip():
                     group_of.setdefault(k, c.slot_group.strip())
 
+        # A part with no slot group whose name IS a slot group (SR3HG grouped 'SLKM8' as
+        # SLKM8's alternate, SLKM8 itself ungrouped on an older board) is in that slot.
+        group_names = {g.upper(): g for g in group_of.values()}
+
         def slot_key(k):
-            g = group_of.get(k)
+            g = group_of.get(k) or group_names.get(k)
             return (f'g:{g}', g) if g else (f'm:{k}', part_label[k])
 
         slots = {}   # key -> {label, expected, actual, parts}

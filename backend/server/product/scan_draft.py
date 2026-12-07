@@ -463,6 +463,7 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, 
                 unresolved.append({'text': itext, 'options': [l['part'] for l in lines if l['part']]})
             else:
                 notes.append(why)
+        count = it.get('count') if len(resolved) == 1 else None
         for part, brand, slot_group, item_group, is_ref in resolved:
             if is_ref:
                 referenced.add(fuzzy_key(part))
@@ -476,18 +477,40 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, 
                     note = f"stored slot group is '{have.slot_group or ''}' (not changed)"
                 chips.append({'part': have.chip_mpn, 'brand': have.brand.name if have.brand_id else '',
                               'slot_group': have.slot_group or '', 'item_group': have.item_group or '',
-                              'exists': True, 'apply': False, 'shared': False, 'note': note})
+                              'exists': True, 'apply': False, 'shared': False, 'note': note, 'count': count})
             else:
                 apply = prev_apply.get(k)
                 chips.append({'part': part, 'brand': brand, 'slot_group': slot_group, 'item_group': item_group,
                               'exists': False, 'apply': is_new if apply is None else bool(apply),
-                              'shared': not is_new, 'note': ''})
+                              'shared': not is_new, 'note': '', 'count': count})
+    _mark_alternates(chips, board_qty)
     return {
         'key': key, 'text': text, 'board_qty': board_qty, 'current_board_qty': current,
         'board_qty_choice': choice, 'match': match, 'mpn_id': mpn_id, 'new_name': new_name, 'name': name,
         'suggestions': suggestions, 'yellow': yellow, 'skip': bool((prev or {}).get('skip')),
         'chips': chips, 'unresolved': unresolved, 'notes': notes,
     }
+
+
+def _mark_alternates(chips, board_qty):
+    """Parts written with counts that are each below the board count and add up to it
+    (95 boards: SLKM8 74 + SR3HG 21) are alternates for ONE slot: every board has one of
+    them. New chips get the slot of the group (an existing chip's slot group, else the
+    most common part's name); existing chips are never edited — the count check puts a
+    part named like a slot group into that slot."""
+    if not board_qty:
+        return
+    alts = [c for c in chips if c.get('count') and c['count'] < board_qty
+            and not capacity_class(c.get('slot_group') or '')]
+    if len(alts) < 2 or sum(c['count'] for c in alts) != board_qty:
+        return
+    by_count = sorted(alts, key=lambda c: (not c['exists'], -c['count']))
+    anchor = next((c['slot_group'] for c in alts if c['exists'] and c['slot_group']), '') or by_count[0]['part']
+    written = ' + '.join(f"{c['part']} {c['count']}" for c in alts)
+    for c in alts:
+        if not c['exists']:
+            c['slot_group'] = anchor
+            c['note'] = f"one slot with {', '.join(o['part'] for o in alts if o is not c)} ({written} = {board_qty} boards)"
 
 
 def _resolve_item(text, override, lines, cat):
