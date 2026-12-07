@@ -338,7 +338,12 @@ Checklist until they confirm the review screen.
   never removes a PalletMPN, never writes weight; journals every write in `result['journal']`),
   `undo_confirm` (reverses that journal), `preview_check` (apply in a rolled-back
   savepoint → `checklist_check()`; **don't write a second reconciliation**). Chip additions to an
-  existing MPN are opt-in (shared by every order).
+  existing MPN are opt-in (shared by every order). A reading is replaced by a known part only at
+  `scan_local.AUTO_PICK` (0.85 after the look-alike fold); looser ones stay suggestions. A sheet with
+  no board notes takes them from its parts (`_infer_groups`: a non-memory part on exactly one board →
+  that board, count = its line qty; the rest → the catch-all all-variable-qty MPN, e.g. DEVICE-MIXED,
+  new parts ticked as variable qty). "不良 N" under a sticker (`ng_qty`) becomes an extra NG line after
+  the last one (`_ng_lines`), confirmed `is_ng` + `PalletChipNG.recompute`.
 - Background: a daemon thread per photo, started on commit (no Celery) — with `analyzer` it only
   submits. Stale after 35 min (`STALE_AFTER`; the agent may queue up to 30 min when the GPU is
   busy) → retry from the UI. `manage.py process_checklist_scans` polls the agent for results whose
