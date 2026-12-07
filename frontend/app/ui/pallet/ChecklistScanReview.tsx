@@ -86,6 +86,7 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   /** Undo asks first — inside the dialog's footer, not a browser popup. */
   const [askUndo, setAskUndo] = useState(false);
   const [mpnOptions, setMpnOptions] = useState<MpnOption[]>([]);
+  const [catalog, setCatalog] = useState<PartOption[]>([]);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readOnly = scan?.status !== 'ready';
 
@@ -98,6 +99,9 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
       setDraft(d);
       setCheck(d?.check ?? null);
     }).catch(e => setError(apiErrorMessage(e) || 'Could not load the scan.'));
+    apiGet<{ chip_mpn: string; brand_name: string; slot_group: string }[]>('/chips/catalog/')
+      .then(list => { if (alive) setCatalog(list.map(c => ({ part: c.chip_mpn, brand: c.brand_name, slot: c.slot_group }))); })
+      .catch(() => {});
     apiGet<MpnOption[]>('/mpns/').then(list => { if (alive) setMpnOptions(list.map(m => ({ id: m.id, name: m.name }))); })
       .catch(() => {});
     return () => { alive = false; };
@@ -257,7 +261,7 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
                 onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-              <LinesSection draft={draft} readOnly={readOnly} isMobile={isMobile}
+              <LinesSection draft={draft} readOnly={readOnly} isMobile={isMobile} catalog={catalog}
                 onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
               <RowsSection draft={draft} readOnly={readOnly} onChoose={choose} />
             </div>
@@ -429,10 +433,115 @@ const CAPACITY_SOURCE: Record<string, string> = {
   catalog: '型号库', dictionary: '对照表', decoded: '从型号推算', owner: '手动选择',
 };
 
-function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
-  draft: ScanDraft; readOnly: boolean; isMobile: boolean;
+interface PartOption { part: string; brand: string; slot: string }
+
+const partKey = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
+
+/** Part number: type it, or open the list and pick. The list shows everything when opened
+ *  (the misread text is not used as a filter); typing filters it. */
+function PartPicker({ value, disabled, yellow, groups, onChange, onCommit }: {
+  value: string; disabled: boolean; yellow: boolean;
+  groups: { title: string; items: PartOption[] }[];
+  onChange: (v: string) => void; onCommit: (v: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');          // '' = show all
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
+  const [active, setActive] = useState(0);
+  const picked = useRef(false);     // a pick already committed: the blur that follows must not
+
+  const place = () => {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = window.innerHeight - r.bottom < 280 && r.top > window.innerHeight - r.bottom;
+    setPos({ left: r.left, top: up ? r.top : r.bottom, width: Math.max(r.width, 300), up });
+  };
+  const show = () => { if (disabled) return; place(); setQuery(''); setActive(0); setOpen(true); };
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (!(e.target as HTMLElement)?.closest?.('.part-picker-list')) setOpen(false); };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [open]);
+
+  const q = partKey(query);
+  const seen = new Set<string>();
+  const shown = groups.map(g => ({
+    title: g.title,
+    items: g.items.filter(o => {
+      const k = partKey(o.part);
+      if (!k || seen.has(k) || (q && !k.includes(q))) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 200),
+  })).filter(g => g.items.length);
+  const flat = shown.flatMap(g => g.items);
+
+  const pick = (o: PartOption) => {
+    picked.current = true;
+    onChange(o.part); onCommit(o.part); setOpen(false); inputRef.current?.blur();
+  };
+
+  return (
+    <div style={{ position: 'relative', display: 'flex' }}>
+      <input ref={inputRef} value={value} disabled={disabled}
+        onChange={e => { onChange(e.target.value); setQuery(e.target.value); setActive(0); if (!open) { place(); setOpen(true); } }}
+        onFocus={e => e.target.select()}
+        onClick={() => { if (!open) show(); }}
+        onBlur={() => { setOpen(false); if (picked.current) picked.current = false; else onCommit(value); }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(); else setActive(a => Math.min(a + 1, flat.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)); }
+          else if (e.key === 'Enter') { if (open && query && flat[active]) pick(flat[active]); else (e.target as HTMLInputElement).blur(); }
+          else if (e.key === 'Escape') setOpen(false);
+        }}
+        className="mono" style={{ ...fieldSty, width: '100%', paddingRight: 30, background: yellow ? YELLOW : 'var(--surface)' }} />
+      <button type="button" tabIndex={-1} disabled={disabled} title="从现有型号选择 / Pick an existing part"
+        onMouseDown={e => { e.preventDefault(); if (open) setOpen(false); else { inputRef.current?.focus(); show(); } }}
+        style={{ position: 'absolute', right: 1, top: 1, bottom: 1, width: 28, border: 0, borderLeft: '1px solid var(--hair)',
+          background: 'transparent', cursor: disabled ? 'default' : 'pointer', color: 'var(--ink-3)', fontSize: 11 }}>▼</button>
+      {open && pos && createPortal(
+        <div className="part-picker-list" onMouseDown={e => e.preventDefault()} style={{
+          position: 'fixed', left: pos.left, width: pos.width, zIndex: 1600, maxHeight: 280, overflowY: 'auto',
+          ...(pos.up ? { bottom: window.innerHeight - pos.top + 2 } : { top: pos.top + 2 }),
+          background: 'var(--surface)', border: '1px solid var(--hair-strong)', borderRadius: 6,
+          boxShadow: '0 8px 24px rgba(0,0,0,.14)', fontSize: 13,
+        }}>
+          {shown.length === 0 && <div style={{ padding: '8px 10px', color: 'var(--ink-4)' }}>没有符合的型号 — 直接输入新的型号即可</div>}
+          {shown.map(g => (
+            <div key={g.title}>
+              <div style={{ padding: '6px 10px 3px', fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase',
+                letterSpacing: '0.05em', background: 'var(--surface-2)', position: 'sticky', top: 0 }}>{g.title}</div>
+              {g.items.map(o => {
+                const i = flat.indexOf(o);
+                return (
+                  <div key={o.part} onClick={() => pick(o)} onMouseEnter={() => setActive(i)} style={{
+                    padding: '5px 10px', cursor: 'pointer', display: 'flex', gap: 8, alignItems: 'baseline',
+                    background: i === active && query ? 'var(--surface-2)' : undefined,
+                  }}>
+                    <span className="mono" style={{ fontWeight: 600 }}>{o.part}</span>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>{[o.brand, o.slot].filter(Boolean).join(' · ')}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>, document.body)}
+    </div>
+  );
+}
+
+function LinesSection({ draft, readOnly, isMobile, catalog, onChoose, onOverride }: {
+  draft: ScanDraft; readOnly: boolean; isMobile: boolean; catalog: PartOption[];
   onChoose: (m: (d: ScanDraft) => void) => void; onOverride: (o: ScanOverrides) => void;
 }) {
+  // Parts of this sheet's board types first: the line is almost always one of them.
+  const onBoards: PartOption[] = [];
+  for (const m of draft.mpns) for (const c of m.chips) {
+    if (c.part && !onBoards.some(o => o.part === c.part)) onBoards.push({ part: c.part, brand: c.brand, slot: c.slot_group });
+  }
   const counts = draft.lines.reduce<Record<string, number>>((a, l) => ({ ...a, [l.action]: (a[l.action] ?? 0) + 1 }), {});
   return (
     <Section title="Checklist lines" extra={
@@ -447,6 +556,7 @@ function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
         )}
         {draft.lines.map((l, i) => (
           <LineRow key={`${l.index}-${i}`} l={l} readOnly={readOnly} isMobile={isMobile} classes={draft.capacity_classes}
+            onBoards={onBoards} catalog={catalog}
             onChoose={fn => onChoose(d => fn(d.lines[i]))}
             onOverride={onOverride} />
         ))}
@@ -456,8 +566,8 @@ function LinesSection({ draft, readOnly, isMobile, onChoose, onOverride }: {
   );
 }
 
-function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
-  l: DraftLine; readOnly: boolean; isMobile: boolean; classes: string[];
+function LineRow({ l, readOnly, isMobile, classes, onBoards, catalog, onChoose, onOverride }: {
+  l: DraftLine; readOnly: boolean; isMobile: boolean; classes: string[]; onBoards: PartOption[]; catalog: PartOption[];
   onChoose: (fn: (l: DraftLine) => void) => void; onOverride: (o: ScanOverrides) => void;
 }) {
   const [part, setPart] = useState(l.part);
@@ -465,10 +575,9 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
   useEffect(() => { setPart(l.part); setQty(l.qty == null ? '' : String(l.qty)); }, [l.part, l.qty]);
   const y = (f: string) => l.yellow.includes(f);
   const key = String(l.index);
-  const listId = `cand-${l.index}-${l.raw_model}`;
   const red = l.action === 'flag';
   const capChoices = Array.from(new Set([...(l.capacity_options.length ? l.capacity_options : classes), ...(l.capacity ? [l.capacity] : []), '1G', '2G']));
-  const commitPart = () => { if (part.trim() !== l.part) onOverride({ lines: { [key]: { part: part.trim() } } }); };
+  const commitPart = (v: string = part) => { if (v.trim() !== l.part) onOverride({ lines: { [key]: { part: v.trim() } } }); };
   const commitQty = () => { const n = qty === '' ? null : Number(qty); if (n !== l.qty) onOverride({ lines: { [key]: { qty: n } } }); };
   const editable = !readOnly && l.index != null;
   return (
@@ -483,10 +592,14 @@ function LineRow({ l, readOnly, isMobile, classes, onChoose, onOverride }: {
         </div>
         <label style={{ minWidth: 0 }}>
           {isMobile && <span style={miniLabel}>{l.brand ? `${l.brand} · ` : ''}part</span>}
-          <input list={listId} value={part} disabled={!editable} onChange={e => setPart(e.target.value.toUpperCase())}
-            onBlur={commitPart} onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            className="mono" style={{ ...fieldSty, width: '100%', background: y('part') ? YELLOW : 'var(--surface)' }} />
-          <datalist id={listId}>{l.candidates.map(c => <option key={c} value={c} />)}</datalist>
+          <PartPicker value={part} disabled={!editable} yellow={y('part')}
+            groups={[
+              { title: '这个栈板的板型 · On this pallet\'s boards', items: onBoards },
+              { title: '系统猜的 · Suggested', items: l.candidates.map(c => catalog.find(o => o.part === c) ?? { part: c, brand: '', slot: '' }) },
+              { title: '全部型号 · All parts', items: catalog },
+            ]}
+            onChange={v => setPart(v.toUpperCase())}
+            onCommit={v => commitPart(v)} />
         </label>
         <label>
           {isMobile && <span style={miniLabel}>Qty</span>}
