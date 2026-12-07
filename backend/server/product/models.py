@@ -217,8 +217,9 @@ class Pallet(models.Model):
             g = group_of.get(k) or group_names.get(k)
             return (f'g:{g}', g) if g else (f'm:{k}', part_label[k])
 
+        from .scan_match import capacity_class
         slots = {}   # key -> {label, expected, actual, parts}
-        order = []
+        order, unchecked, checked = [], set(), set()
         for r in rows:
             per_board = {}
             for c in r.mpn.chips.all():
@@ -229,6 +230,10 @@ class Pallet(models.Model):
                 if key not in slots:
                     slots[key] = {'label': label, 'expected': 0, 'actual': 0, 'parts': {}}
                     order.append(key)
+                # A switch's memory (MPN.skip_memory_check): counted, never a mismatch — unless
+                # a board type that does check memory shares the slot on this pallet.
+                (unchecked if r.mpn.skip_memory_check and key.startswith('g:') and capacity_class(label)
+                 else checked).add(key)
                 per_board[key] = max(per_board.get(key, 0), c.qty if c.qty is not None else 1)
             for key, q in per_board.items():
                 slots[key]['expected'] += (r.board_qty or 0) * q
@@ -251,7 +256,8 @@ class Pallet(models.Model):
         out_slots = []
         for key in order:
             s = slots[key]
-            st = 'absent' if not s['parts'] else ('ok' if s['actual'] == s['expected'] else 'mismatch')
+            st = 'absent' if not s['parts'] else (
+                'ok' if s['actual'] == s['expected'] else 'unchecked' if key in unchecked - checked else 'mismatch')
             out_slots.append({
                 'label': s['label'], 'expected': s['expected'], 'actual': s['actual'],
                 'diff': s['actual'] - s['expected'], 'status': st,
@@ -432,6 +438,11 @@ class MPN(models.Model):
     # True once we're done harvesting this part number. Finished MPNs drop out of
     # the Add-board dropdown (every SO), but stay in exports/reports as history.
     is_finished = models.BooleanField(default=False, db_index=True)
+    # Network switches (DCS-7060CX-32S): their memory chips vary per board, so a memory slot
+    # (1G, 2G…) on this board type is listed in the checklist check but never a mismatch.
+    skip_memory_check = models.BooleanField(
+        default=False,
+        help_text="Memory slots (1G, 2G…) of this board type are counted but not checked against its boards.")
     created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:

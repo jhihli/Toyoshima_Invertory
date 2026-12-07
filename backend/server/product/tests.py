@@ -1388,6 +1388,26 @@ class ChecklistCheckTests(TestCase):
         self.line('SR3HG', 21)
         self.assertEqual(self.slots(self.p.checklist_check())['SLKM8'], (386 + 95, 386 + 95, 'ok'))
 
+    def test_memory_of_a_board_type_that_skips_it_is_never_a_mismatch(self):
+        """DCS-7060CX-32S (network switch): 36 boards, memory 17 + 12 + 4 = 33 — fine."""
+        sw = MPN.objects.create(name='DCS-7060CX-32S', skip_memory_check=True)
+        Chip.objects.create(mpn=sw, chip_mpn='BCM56960B1KFSBG')
+        for m in ('THGBMFG6C1LBAIL', 'JY995', 'SH9M8GP1ATIOT'):
+            Chip.objects.create(mpn=sw, chip_mpn=m, slot_group='1G')
+        PalletMPN.objects.create(pallet=self.p2, mpn=sw, board_qty=36)
+        for i, (m, q) in enumerate((('BCM56960B1KFSBG', 36), ('THGBMFG6C1LBAIL', 17), ('JY995', 12), ('SH9M8GP1ATIOT', 4))):
+            Checklist.objects.create(pallet=self.p2, barcode=f's-{i}', model=m, qty=q)
+        c = self.p2.checklist_check()
+        self.assertEqual(c['status'], 'ok')
+        self.assertEqual(self.slots(c)['1G'], (36, 33, 'unchecked'))
+        # its other chips still are checked
+        Checklist.objects.filter(pallet=self.p2, model='BCM56960B1KFSBG').update(qty=35)
+        self.assertEqual(self.p2.checklist_check()['status'], 'mismatch')
+        # and a board type that checks memory keeps checking it (on the other pallet, 1G short)
+        self.fill()
+        self.line('D9SFT', -10)
+        self.assertEqual(self.slots(self.p.checklist_check())['1G'][2], 'mismatch')
+
     def test_short_slot_is_a_mismatch(self):
         self.fill(slkm8=380)
         c = self.p.checklist_check()

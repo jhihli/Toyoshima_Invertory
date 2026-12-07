@@ -723,7 +723,7 @@ function CheckSection({ check }: { check: ScanCheck }) {
       </span>
       <span style={{ fontSize: 12, fontWeight: 600, color: head.fg }}>{head.text}</span>
       {slots.map(s => {
-        const ok = s.status === 'ok';
+        const ok = s.status === 'ok' || s.status === 'unchecked';
         return (
           <span key={s.label} title={s.parts.length > 1 ? s.parts.map(p => `${p.chip_mpn} ${p.qty}`).join(' + ') : undefined}
             style={{
@@ -732,7 +732,9 @@ function CheckSection({ check }: { check: ScanCheck }) {
             }}>
             <b className="mono" style={{ fontWeight: 600 }}>{s.label}</b>
             <span className="num" style={{ color: 'var(--ink-3)' }}>板 {s.expected} · 单 {s.actual}</span>
-            <b style={{ color: ok ? 'var(--accent-2)' : 'var(--err)' }}>{ok ? '✓' : (s.diff > 0 ? `+${s.diff}` : s.diff)}</b>
+            {s.status === 'unchecked'
+              ? <span style={{ color: 'var(--ink-4)' }} title="这种板的内存不核对 · Memory not checked on this board type">不核对</span>
+              : <b style={{ color: ok ? 'var(--accent-2)' : 'var(--err)' }}>{ok ? '✓' : (s.diff > 0 ? `+${s.diff}` : s.diff)}</b>}
           </span>
         );
       })}

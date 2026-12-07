@@ -448,6 +448,7 @@ function EditMPNModal({ open, mpn, onClose, onSave }: {
   const [aftercutQty, setAftercutQty] = useState(mpn.aftercut_weight != null ? String(mpn.aftercut_weight) : '');
   const [cutboardCost, setCutboardCost] = useState(mpn.cutboard_cost != null ? String(mpn.cutboard_cost) : '');
   const [note, setNote] = useState(mpn.note ?? '');
+  const [skipMemory, setSkipMemory] = useState(!!mpn.skip_memory_check);
 
   useEffect(() => {
     if (open) {
@@ -456,6 +457,7 @@ function EditMPNModal({ open, mpn, onClose, onSave }: {
       setAftercutQty(mpn.aftercut_weight != null ? String(mpn.aftercut_weight) : '');
       setCutboardCost(mpn.cutboard_cost != null ? String(mpn.cutboard_cost) : '');
       setNote(mpn.note ?? '');
+      setSkipMemory(!!mpn.skip_memory_check);
     }
   }, [open, mpn]);
 
@@ -468,7 +470,7 @@ function EditMPNModal({ open, mpn, onClose, onSave }: {
           beforecut_weight: beforecutQty !== '' ? +beforecutQty : null,
           aftercut_weight: aftercutQty !== '' ? +aftercutQty : null,
           cutboard_cost: cutboardCost !== '' ? +cutboardCost : null,
-          note,
+          note, skip_memory_check: skipMemory,
         })}>Save</Button>
       </>}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
@@ -481,6 +483,15 @@ function EditMPNModal({ open, mpn, onClose, onSave }: {
           <textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Optional notes…" rows={3}
             style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', padding: '6px 10px', fontSize: 13, fontFamily: 'inherit', border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)', color: 'var(--ink)', outline: 'none', lineHeight: 1.5 }} />
         </Field>
+        <label style={{ gridColumn: 'span 2', display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--ink-2)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={skipMemory} onChange={e => setSkipMemory(e.target.checked)} style={{ marginTop: 2 }} />
+          <span>
+            内存不核对 · Don&apos;t check memory
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-4)' }}>
+              1G / 2G… on this board type are counted but need not equal its boards (network switches).
+            </span>
+          </span>
+        </label>
       </div>
     </Modal>
   );

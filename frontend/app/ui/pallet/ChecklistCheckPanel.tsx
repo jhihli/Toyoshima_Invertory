@@ -35,6 +35,7 @@ export default function ChecklistCheckPanel({ palletId, version, boardsHref }: {
 
   const mark = (s: ChecklistCheck['slots'][number]) =>
     s.status === 'ok' ? <span style={{ color: 'var(--accent-2)', fontWeight: 700 }}>✓</span>
+      : s.status === 'unchecked' ? <span style={{ color: 'var(--ink-4)', fontWeight: 600 }} title="Memory on this board type is not checked">—</span>
       : <span style={{ color: '#b91c1c', fontWeight: 700 }}>{s.diff > 0 ? `+${s.diff}` : s.diff}</span>;
 
   return (
@@ -67,6 +68,9 @@ export default function ChecklistCheckPanel({ palletId, version, boardsHref }: {
                       {s.parts.map(p => `${p.chip_mpn} ${p.qty}`).join(' + ')}
                     </div>
                   ) : null}
+                  {s.status === 'unchecked' && (
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-4)', marginTop: 2 }}>内存不核对（这种板的内存数量不固定）· Memory not checked on this board type</div>
+                  )}
                 </td>
                 <td style={{ ...TdR, fontVariantNumeric: 'tabular-nums' }}>{s.expected}</td>
                 <td style={{ ...TdR, fontVariantNumeric: 'tabular-nums', color: 'var(--ink-2)' }}>{s.actual}</td>

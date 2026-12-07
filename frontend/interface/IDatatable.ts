@@ -91,8 +91,10 @@ export interface ChecklistCheck {
   status: ChecklistCheckStatus;
   slots: {
     label: string; expected: number; actual: number; diff: number;
-    /** 'absent' = no line names it (this batch lacks the chip) — not an error. */
-    status: 'ok' | 'mismatch' | 'absent';
+    /** 'absent' = no line names it (this batch lacks the chip) — not an error.
+     *  'unchecked' = memory of a board type that skips the memory check (network switch):
+     *  counted, its numbers differ, not an error. */
+    status: 'ok' | 'mismatch' | 'absent' | 'unchecked';
     parts: { chip_mpn: string; qty: number }[];
   }[];
   /** Variable-qty modules (RAM sticks): pieces only, never checked. */
@@ -173,6 +175,8 @@ export interface MPN {
   note?: string;
   /** True once we're done harvesting this part number — hidden from the Add-board dropdown. */
   is_finished?: boolean;
+  /** Memory slots (1G, 2G…) of this board type are counted but never a mismatch (network switches). */
+  skip_memory_check?: boolean;
   created_at: string;
   latest_board_date?: string | null;
   chips?: Chip[];
