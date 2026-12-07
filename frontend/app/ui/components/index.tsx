@@ -221,9 +221,11 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({ label, count, acti
 interface ModalProps {
   open: boolean; onClose: () => void; title: ReactNode;
   children: ReactNode; width?: number; footer?: ReactNode;
+  /** Use (almost) the whole screen height — for big review dialogs. */
+  fill?: boolean;
 }
 
-export const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, width = 480, footer }) => {
+export const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, width = 480, footer, fill }) => {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   if (!open || !mounted) return null;
@@ -231,11 +233,12 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, wi
     <div style={{
       position: 'fixed', inset: 0, background: 'rgba(26,25,23,0.28)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 1000, padding: '72px 0 24px',
+      zIndex: 1000, padding: fill ? '20px 0' : '72px 0 24px',
     }}>
       <div className="modal-in" onClick={e => e.stopPropagation()} style={{
         background: 'var(--surface)', border: '1px solid var(--hair-strong)',
-        borderRadius: 3, width, maxWidth: '97vw', maxHeight: 'calc(100vh - 96px)',
+        borderRadius: 3, width, maxWidth: '97vw', maxHeight: fill ? 'calc(100vh - 40px)' : 'calc(100vh - 96px)',
+        height: fill ? 'calc(100vh - 40px)' : undefined,
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
         boxShadow: '0 20px 60px rgba(26,25,23,0.12)',
       }}>

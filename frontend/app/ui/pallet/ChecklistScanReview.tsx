@@ -240,27 +240,27 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   );
 
   return (
-    <Modal open onClose={onClose} title={title} width={1280} footer={footer}>
+    <Modal open onClose={onClose} title={title} width={1640} fill footer={footer}>
       {viewer && scan?.image_url && <PhotoViewer src={scan.image_url} onClose={() => setViewer(false)} />}
       {!draft ? (
         <div style={{ padding: 24, color: error ? 'var(--err)' : 'var(--ink-4)' }}>{error || 'Loading…'}</div>
       ) : (
-        <div className="scan-review" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
+        <div className="scan-review" style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0, opacity: busy ? 0.6 : 1 }}>
           {error && <Banner tone="red">{error}</Banner>}
           {draft.errors.map((e, i) => <Banner key={`e${i}`} tone="red">{e}</Banner>)}
           {draft.warnings.map((w, i) => <Banner key={`w${i}`} tone="yellow">{w}</Banner>)}
           {check && <CheckSection check={check} />}
 
           <div style={{
-            display: 'grid', gap: 10, alignItems: 'start',
+            display: 'grid', gap: 18, alignItems: 'start',
             gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : 'minmax(0,5fr) minmax(0,7fr)',
           }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
               <PalletSection draft={draft} readOnly={readOnly} onPick={id => rebuild({ pallet_id: id })} />
               <BoardsSection draft={draft} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
                 onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
               <LinesSection draft={draft} readOnly={readOnly} isMobile={isMobile} catalog={catalog}
                 onChoose={choose} onOverride={o => rebuild({ overrides: o })} />
               <RowsSection draft={draft} readOnly={readOnly} onChoose={choose} />
@@ -278,11 +278,11 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
 function Section({ title, children, extra }: { title: string; children: React.ReactNode; extra?: React.ReactNode }) {
   return (
     <div style={{ border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 10px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '9px 16px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
         <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>{title}</span>
         {extra}
       </div>
-      <div style={{ padding: '8px 10px' }}>{children}</div>
+      <div style={{ padding: '14px 16px' }}>{children}</div>
     </div>
   );
 }
@@ -313,7 +313,7 @@ function BoardsSection({ draft, readOnly, mpnOptions, isMobile, onChoose, onOver
 }) {
   return (
     <Section title="Board types (MPN)" extra={<span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>from the header notes</span>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {draft.mpns.map((m, i) => (
           <MpnCard key={m.key} m={m} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
             onChoose={fn => onChoose(d => fn(d.mpns[i]))} onOverride={o => onOverride({ mpns: { [m.key]: o } })} />
@@ -345,7 +345,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
   const additions = m.chips.filter(c => !c.exists);
   const existing = m.chips.filter(c => c.exists);
   return (
-    <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 8, opacity: m.skip ? 0.55 : 1 }}>
+    <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 14, opacity: m.skip ? 0.55 : 1 }}>
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 96px', gap: 8, alignItems: 'end' }}>
         <label style={{ display: 'block', minWidth: 0 }}>
           <span style={miniLabel}>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b>
@@ -583,7 +583,7 @@ function LineRow({ l, readOnly, isMobile, classes, onBoards, catalog, onChoose, 
   return (
     <div style={{
       borderTop: `1px solid ${red ? RED_LINE : l.action === 'conflict' ? YELLOW_LINE : 'var(--hair)'}`,
-      background: red ? RED : 'transparent', padding: isMobile ? '8px 4px' : '5px 6px',
+      background: red ? RED : 'transparent', padding: isMobile ? '10px 4px' : '10px 8px',
     }}>
       <div style={isMobile ? { display: 'grid', gap: 8, alignItems: 'end', gridTemplateColumns: '40px minmax(0,1fr) 84px' } : LINE_GRID}>
         <div>
@@ -730,7 +730,7 @@ const miniLabel: React.CSSProperties = { display: 'block', fontSize: 11, color: 
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
 const LINE_GRID: React.CSSProperties = {
-  display: 'grid', gap: 8, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 76px 80px 112px',
+  display: 'grid', gap: 12, alignItems: 'center', gridTemplateColumns: '36px minmax(0,1fr) 84px 88px 130px',
 };
 
 /** Full-screen photo: fit to screen, or 1.5× / 2× / 3× to compare the handwriting; drag-scroll, rotate. */

@@ -281,6 +281,11 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
                           f"board (a made-up number such as {m['text']}-X) — type its name.")
         elif k and k in seen:
             errors.append(f"Two board types are both named {m['name'] or m['text']} — give each its own name.")
+        elif k and not m['mpn_id']:
+            same = next((name for _, name in cat.mpns if mpn_key(name) == k), None)
+            if same:     # 'New MPN 841631-001' would duplicate the catalog's SP#841631-001
+                errors.append(f"{m['name']} already exists as {same} — pick {same} in the list "
+                              f"instead of a new MPN.")
         seen.setdefault(k, m['key'])
 
     # A line nobody's brace names and with no class may be an unclassified memory part.

@@ -148,6 +148,10 @@ class BuildDraftTests(Cl2Fixture):
         # typing a name another board already has is refused
         d = self.draft(overrides={'mpns': {second['key']: {'new_name': 'SP#841631-001'}}})
         self.assertTrue(any('both named' in e for e in d['errors']))
+        # the first named -X, the second left as "New MPN 841631-001": that board exists already
+        d = self.draft(overrides={'mpns': {first['key']: {'new_name': '841631-001-X'},
+                                           second['key']: {'new_name': '841631-001'}}})
+        self.assertTrue(any('already exists as SP#841631-001' in e for e in d['errors']))
 
     def test_counts_adding_up_to_the_boards_make_alternates_of_one_slot(self):
         t = self.scan.transcription
