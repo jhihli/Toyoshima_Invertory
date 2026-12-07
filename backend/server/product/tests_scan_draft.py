@@ -131,6 +131,24 @@ class BuildDraftTests(Cl2Fixture):
         self.assertEqual((l['part'], l['brand'], l['part_source']), ('SR3HG', 'Intel', 'candidate'))
         self.assertIn('part', l['yellow'])
 
+    def test_board_written_twice_is_a_variant_to_name_not_merged(self):
+        t = self.scan.transcription
+        t['header_groups'].append({'mpn_text': '841631-001', 'mpn_confidence': 'low', 'board_qty': 95,
+                                   'board_qty_confidence': 'high', 'items': [{'text': 'SLKM8', 'confidence': 'high'}]})
+        d = self.draft()
+        first, second = [m for m in d['mpns'] if m['text'] == '841631-001']
+        self.assertEqual((first['mpn_id'], first['board_qty']), (self.m841.id, 147))
+        self.assertEqual((second['mpn_id'], second['match'], second['board_qty']), (None, 'dup', 95))
+        self.assertTrue(any('written twice' in e for e in d['errors']))
+        # the owner names it: no error left about it
+        d = self.draft(overrides={'mpns': {second['key']: {'new_name': '841631-001-X'}}})
+        self.assertFalse(any('841631-001' in e for e in d['errors']))
+        self.assertEqual([m['name'] for m in d['mpns'] if m['text'] == '841631-001'],
+                         ['SP#841631-001', '841631-001-X'])
+        # typing a name another board already has is refused
+        d = self.draft(overrides={'mpns': {second['key']: {'new_name': 'SP#841631-001'}}})
+        self.assertTrue(any('both named' in e for e in d['errors']))
+
     def test_mpns_match_ignoring_sp_prefix_and_near_names_are_yellow(self):
         d = self.draft()
         m = self.mpn(d, '841631-001')

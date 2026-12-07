@@ -107,7 +107,7 @@ def parse_label(text):
 
 
 def parse_header(text, known):
-    groups, by_board = [], {}
+    groups = []
     for line in (text or '').splitlines():
         cells = _cells(line)
         if len(cells) < 2 or not cells[0] or cells[0].upper() == 'NONE':
@@ -126,23 +126,11 @@ def parse_header(text, known):
                 items.append({'text': best[0], 'confidence': 'low'})  # 52Ka8 → SLKM8
             else:
                 items.append({'text': best[0] if best else t, 'confidence': 'high' if best else 'low'})
-        # The same board written twice (two batches with different chips): one board type,
-        # boards added up, items combined — a pallet holds each board type once.
-        board = re.sub(r'[^0-9A-Z]', '', cells[0].upper())
-        same = by_board.get(board)
-        if same is not None:
-            if qty is None or same['board_qty'] is None:
-                same['board_qty'], same['board_qty_confidence'] = (same['board_qty'] or qty), 'low'
-            else:
-                same['board_qty'] += qty
-            have = {hand_key(i['text']) for i in same['items']}
-            same['items'] += [i for i in items if hand_key(i['text']) not in have]
-            continue
-        g = {'mpn_text': cells[0], 'mpn_confidence': 'low',
-             'board_qty': qty, 'board_qty_confidence': 'high' if qty is not None else 'low',
-             'items': items}
-        by_board[board] = g
-        groups.append(g)
+        # The same board number twice is NOT merged: the writer makes up a variant number
+        # (841631-001-X) for boards with other chips, and the reader may drop that suffix.
+        groups.append({'mpn_text': cells[0], 'mpn_confidence': 'low',
+                       'board_qty': qty, 'board_qty_confidence': 'high' if qty is not None else 'low',
+                       'items': items})
     return groups
 
 

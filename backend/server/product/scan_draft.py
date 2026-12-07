@@ -21,7 +21,7 @@ Draft shape (all keys always present):
   pallet_id, pallet_options[{id,label,barcode}], errors[] (red), warnings[] (yellow),
   label{so_number,pallet_barcode,weight_text,weight,stored_weight,weight_mismatch},
   mpns[{key,text,board_qty,current_board_qty,board_qty_choice('sheet'|'keep'),match
-        ('exact'|'correction'|'near'|'new'|'owner'),mpn_id,new_name,name,suggestions[],
+        ('exact'|'correction'|'near'|'new'|'dup'|'owner'),mpn_id,new_name,name,suggestions[],
         yellow[],skip,chips[{part,brand,slot_group,item_group,exists,apply,shared,note}],
         unresolved[{text,options[]}],notes[]}],
   missing_pallet_mpns[{mpn_id,name,board_qty}],
@@ -267,7 +267,21 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     for gi, g in enumerate(t.get('header_groups') or []):
         key = f'g{gi + 1}'
         mpns.append(_resolve_group(key, g, ov['mpns'].get(key) or {}, prev_mpns.get(key),
-                                   lines, cat, current_on_pallet, referenced))
+                                   lines, cat, current_on_pallet, referenced,
+                                   taken={m['mpn_id'] for m in mpns if m['mpn_id']}))
+    # One board type per name: a second group with the same name is a variant whose suffix
+    # (841631-001-X) was lost in reading, or the owner typed a name that is already used.
+    seen = {}
+    for m in mpns:
+        if m.get('skip'):
+            continue
+        k = mpn_key(m['name'] or m['text'])
+        if m['match'] == 'dup' or (m['match'] == 'new' and k in seen):
+            errors.append(f"Board {m['text']} is written twice on the sheet. The second one is a different "
+                          f"board (a made-up number such as {m['text']}-X) — type its name.")
+        elif k and k in seen:
+            errors.append(f"Two board types are both named {m['name'] or m['text']} — give each its own name.")
+        seen.setdefault(k, m['key'])
 
     # A line nobody's brace names and with no class may be an unclassified memory part.
     for l in lines:
@@ -394,7 +408,7 @@ def classify_capacity(part, cat, cap_overrides=None):
     return None, None
 
 
-def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced):
+def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, taken=()):
     text = ' '.join((g.get('mpn_text') or '').split())
     yellow, suggestions = [], []
     scored = sorted(((similarity(text, name), mid, name) for mid, name in cat.mpns), reverse=True)
@@ -417,7 +431,9 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced):
             mpn_id, match = scored[0][1], 'near'
         else:
             new_name = text
-    if match in ('near', 'new') or g.get('mpn_confidence') == 'low':
+        if mpn_id and mpn_id in taken:      # already an earlier group's board: a variant, name it
+            mpn_id, match, new_name = None, 'dup', text
+    if match in ('near', 'new', 'dup') or g.get('mpn_confidence') == 'low':
         yellow.append('mpn')
     name = dict(cat.mpns).get(mpn_id, '') if mpn_id else new_name
 

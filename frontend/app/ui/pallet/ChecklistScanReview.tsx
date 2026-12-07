@@ -38,6 +38,8 @@ function mpnWhy(m: DraftMpn) {
   return [
     y('mpn') && (m.match === 'near'
       ? `MPN: the sheet says “${m.text}”, the catalog has “${m.name}” — a close name, not identical. Check it is the same board, or pick another.`
+      : m.match === 'dup'
+        ? `MPN: “${m.text}” is written twice on this sheet. The second one is a different board — usually a made-up number such as ${m.text}-X for boards with other chips. Type its name below, or pick it if it already exists.`
       : m.match === 'new'
         ? `MPN: “${m.text}” is not in the catalog — confirming creates it as a new MPN. Pick an existing one if it is a spelling variant.`
         : 'MPN: the handwriting in the header was hard to read — check the board type.'),
@@ -343,11 +345,11 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 96px', gap: 8, alignItems: 'end' }}>
         <label style={{ display: 'block', minWidth: 0 }}>
           <span style={miniLabel}>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b>
-            {m.match === 'near' && ' · close match, check it'}{m.match === 'new' && ' · not found — new MPN'}</span>
+            {m.match === 'near' && ' · close match, check it'}{m.match === 'new' && ' · not found — new MPN'}{m.match === 'dup' && ' · written twice — name this board'}</span>
           <select disabled={readOnly} value={m.mpn_id ?? 'new'}
             onChange={e => e.target.value === 'new' ? onOverride({ mpn_id: null, new_name: newName || m.text })
               : onOverride({ mpn_id: Number(e.target.value) })}
-            style={{ ...fieldSty, width: '100%', background: y('mpn') ? YELLOW : 'var(--surface)' }}>
+            style={{ ...fieldSty, width: '100%', background: m.match === 'dup' ? RED : y('mpn') ? YELLOW : 'var(--surface)' }}>
             {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
             <option value="new">➕ New MPN…</option>
           </select>
@@ -365,7 +367,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
           <span style={miniLabel}>New MPN name</span>
           <input value={newName} disabled={readOnly} onChange={e => setNewName(e.target.value)}
             onBlur={() => newName.trim() && newName !== m.new_name && onOverride({ mpn_id: null, new_name: newName.trim() })}
-            style={{ ...fieldSty, width: '100%', background: YELLOW }} />
+            style={{ ...fieldSty, width: '100%', background: m.match === 'dup' ? RED : YELLOW }} />
         </label>
       )}
       <Why items={mpnWhy(m)} />

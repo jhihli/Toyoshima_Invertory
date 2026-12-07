@@ -27,7 +27,7 @@ export interface DraftMpn {
   key: string; text: string;
   board_qty: number | null; current_board_qty: number | null;
   board_qty_choice: 'sheet' | 'keep';
-  match: 'exact' | 'correction' | 'near' | 'new' | 'owner';
+  match: 'exact' | 'correction' | 'near' | 'new' | 'dup' | 'owner';
   mpn_id: number | null; new_name: string; name: string;
   suggestions: { id: number; name: string; score: number }[];
   yellow: string[]; skip: boolean;

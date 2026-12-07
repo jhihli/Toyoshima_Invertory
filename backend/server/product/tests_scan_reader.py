@@ -258,14 +258,14 @@ class ScanLocalParsingTests(TestCase):
         g = self.sl.parse_header('X898568 | 212pcs | SLKM8, 1G\nB69640 |  | SLKM8', ['SLKM8'])
         self.assertEqual([(x['board_qty'], x['board_qty_confidence']) for x in g], [(212, 'high'), (None, 'low')])
 
-    def test_header_counts_beside_items_dropped_and_same_board_merged(self):
-        # Sheet of 05LP00092201-15: one board written twice, a count beside every item.
+    def test_header_counts_beside_items_dropped_and_repeated_board_kept_apart(self):
+        # Sheet of 05LP00092201-15: 841631-001-X read without its -X, a count beside every item.
         g = self.sl.parse_header('841631-001 | 95 | SLKM8, 74, INTEL SR3HG, 21, 1G, 95\n'
                                  '841631-001 | 144 | SLKM8, ALTEPA EP4CE5F23, 144, 1G, 144',
                                  ['SLKM8', 'EP4CE1SF23C9LN'])
-        self.assertEqual(len(g), 1)
-        self.assertEqual(g[0]['board_qty'], 239)
-        self.assertEqual([i['text'] for i in g[0]['items']], ['SLKM8', 'INTEL SR3HG', '1G', 'EP4CE1SF23C9LN'])
+        self.assertEqual([x['board_qty'] for x in g], [95, 144])
+        self.assertEqual([i['text'] for i in g[0]['items']], ['SLKM8', 'INTEL SR3HG', '1G'])
+        self.assertEqual([i['text'] for i in g[1]['items']], ['SLKM8', 'EP4CE1SF23C9LN', '1G'])
 
     def test_sticker_covering_the_brand_column_and_first_letter(self):
         got = self.sl.parse_table('#8 | MSFT | 4B161646G-BCKO | 75', 'left', ['K4B1G1646G-BCK0', 'D9SFT'])
