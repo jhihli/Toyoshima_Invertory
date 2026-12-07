@@ -83,7 +83,7 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [viewer, setViewer] = useState(false);
-  /** Undo asks first — inside the dialog's footer, not a browser popup. */
+  /** Undo asks first — in the dialog's title row, not a browser popup. */
   const [askUndo, setAskUndo] = useState(false);
   const [mpnOptions, setMpnOptions] = useState<MpnOption[]>([]);
   const [catalog, setCatalog] = useState<PartOption[]>([]);
@@ -221,18 +221,18 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   ) : (
     <>
       {scan?.status === 'confirmed' && (
-        <Button variant="ghost" onClick={() => setAskUndo(true)} disabled={busy} style={{ height: 44, marginRight: 'auto', color: 'var(--err)' }}
+        <Button variant="ghost" onClick={() => setAskUndo(true)} disabled={busy} style={{ height: 38, color: 'var(--err)' }}
           title="把这次确认写入的资料全部恢复，照片回到待检查">
           ↶ 撤销确认 · Undo confirm
         </Button>
       )}
-      <Button variant="outline" onClick={onClose} style={{ height: 44 }}>Close</Button>
+      <Button variant="outline" onClick={onClose} style={{ height: 38 }}>Close</Button>
     </>
   )) : (
     <>
-      <Button variant="ghost" onClick={discard} disabled={busy} style={{ height: 44, marginRight: 'auto' }}>Discard</Button>
-      <Button variant="outline" onClick={onClose} disabled={busy} style={{ height: 44 }}>Later</Button>
-      <Button variant="primary" onClick={confirm} disabled={busy || blocking} style={{ height: 44, padding: '0 20px' }}
+      <Button variant="ghost" onClick={discard} disabled={busy} style={{ height: 38, color: 'var(--ink-3)' }}>Discard</Button>
+      <Button variant="outline" onClick={onClose} disabled={busy} style={{ height: 38 }}>Later</Button>
+      <Button variant="primary" onClick={confirm} disabled={busy || blocking} style={{ height: 38, padding: '0 24px', fontWeight: 600 }}
         title={blocking ? 'Fix the red items first' : 'Write this to the pallet'}>
         {busy ? 'Working…' : 'Confirm'}
       </Button>
@@ -240,7 +240,15 @@ export default function ChecklistScanReview({ scanId, onClose, onConfirmed, onCh
   );
 
   return (
-    <Modal open onClose={onClose} title={title} width={1640} fill footer={footer}>
+    <Modal open onClose={onClose} width={1640} fill title={
+      // The actions sit in the title row (no footer bar): more room for the review.
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', width: '100%' }}>
+        {title}
+        <div style={{ flex: askUndo ? '1 1 520px' : '1 1 auto', display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+          gap: 8, flexWrap: 'wrap', fontSize: 14, fontWeight: 400 }}>
+          {footer}
+        </div>
+      </div>}>
       {viewer && scan?.image_url && <PhotoViewer src={scan.image_url} onClose={() => setViewer(false)} />}
       {!draft ? (
         <div style={{ padding: 24, color: error ? 'var(--err)' : 'var(--ink-4)' }}>{error || 'Loading…'}</div>
@@ -279,7 +287,7 @@ function Section({ title, children, extra }: { title: string; children: React.Re
   return (
     <div style={{ border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '9px 16px', borderBottom: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
-        <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>{title}</span>
+        <span style={{ fontSize: 12.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink)', fontWeight: 700 }}>{title}</span>
         {extra}
       </div>
       <div style={{ padding: '14px 16px' }}>{children}</div>
@@ -312,7 +320,7 @@ function BoardsSection({ draft, readOnly, mpnOptions, isMobile, onChoose, onOver
   onChoose: (m: (d: ScanDraft) => void) => void; onOverride: (o: ScanOverrides) => void;
 }) {
   return (
-    <Section title="Board types (MPN)" extra={<span style={{ fontSize: 11.5, color: 'var(--ink-4)' }}>from the header notes</span>}>
+    <Section title="Board types (MPN)" extra={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>from the header notes</span>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {draft.mpns.map((m, i) => (
           <MpnCard key={m.key} m={m} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
@@ -384,8 +392,8 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
           </div>
         </div>
       )}
-      <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-3)' }}>
-        Chips: {existing.map(c => (
+      <div style={{ marginTop: 10, fontSize: 12, color: 'var(--ink-3)' }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-2)', marginRight: 4 }}>Chips:</span>{existing.map(c => (
           <span key={c.part} className="mono" style={chipTag} title={c.note || undefined}>
             {c.part}{c.slot_group ? ` · ${c.slot_group}` : ''}{c.note ? ' ⚠' : ''}
           </span>
@@ -550,7 +558,7 @@ function LinesSection({ draft, readOnly, isMobile, catalog, onChoose, onOverride
       </span>}>
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {!isMobile && draft.lines.length > 0 && (
-          <div style={{ ...LINE_GRID, fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 6px 4px' }}>
+          <div style={{ ...LINE_GRID, fontSize: 12, fontWeight: 700, color: 'var(--ink-2)', textTransform: 'uppercase', letterSpacing: '0.05em', padding: '0 8px 8px', borderBottom: '1px solid var(--hair-strong)' }}>
             <span>#</span><span>Part</span><span style={{ textAlign: 'right' }}>Qty</span><span>Memory</span><span>确认后</span>
           </div>
         )}
@@ -677,7 +685,7 @@ function CheckSection({ check }: { check: ScanCheck }) {
       display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', padding: '7px 10px', borderRadius: 4,
       border: `1px solid ${bad ? RED_LINE : 'var(--hair)'}`, background: bad ? RED : 'var(--surface-2)',
     }} title="板数 × 每块板的芯片数，应等于清单上的数量 · Boards × chips per board = chips on the lines">
-      <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ink-3)', fontWeight: 600 }}>
+      <span style={{ fontSize: 12.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ink)', fontWeight: 700 }}>
         数量核对 · Count check
       </span>
       <span style={{ fontSize: 12, fontWeight: 600, color: head.fg }}>{head.text}</span>
@@ -726,7 +734,7 @@ const fieldSty: React.CSSProperties = {
   height: 40, padding: '0 10px', border: '1px solid var(--hair-strong)', borderRadius: 3,
   fontSize: 16, fontFamily: 'inherit', color: 'var(--ink)', boxSizing: 'border-box', outline: 'none',
 };
-const miniLabel: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--ink-4)', marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const miniLabel: React.CSSProperties = { display: 'block', fontSize: 12.5, fontWeight: 600, color: 'var(--ink-2)', marginBottom: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 const checkSty: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, margin: 0 };
 const chipTag: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', margin: '2px 4px 2px 0', border: '1px solid var(--hair)', borderRadius: 3, background: 'var(--surface-2)', fontSize: 11.5 };
 const LINE_GRID: React.CSSProperties = {
