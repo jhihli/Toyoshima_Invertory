@@ -524,7 +524,7 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, 
 def _infer_groups(lines, current_on_pallet):
     """Board types for a sheet with none written. Candidates: the pallet's own board types,
     else every catalog MPN. A part found on exactly one ordinary board type (one with a
-    per-board count) and on no catch-all goes to that board, with its line qty as the board
+    per-board count), on no catch-all and not a memory part goes to that board, with its line qty as the board
     count (one per board, yellow); everything else goes to the catch-all board — an MPN whose
     chips are all variable-qty, like DEVICE-MIXED — the one already holding most of them."""
     parts = [l for l in lines if l['part']]
@@ -533,11 +533,13 @@ def _infer_groups(lines, current_on_pallet):
     chips = Chip.objects.exclude(mpn=None)
     if current_on_pallet:
         chips = chips.filter(mpn_id__in=list(current_on_pallet))
-    holders, mpn_chips, names = {}, {}, {}
-    for mid, name, part, var in chips.values_list('mpn_id', 'mpn__name', 'chip_mpn', 'variable_qty'):
+    holders, mpn_chips, names, memory = {}, {}, {}, set()
+    for mid, name, part, var, slot in chips.values_list('mpn_id', 'mpn__name', 'chip_mpn', 'variable_qty', 'slot_group'):
         names[mid] = name
         mpn_chips.setdefault(mid, []).append(var)
         holders.setdefault(fuzzy_key(part), set()).add(mid)
+        if capacity_class(slot or ''):
+            memory.add(fuzzy_key(part))     # memory sits on many boards: it never names one
     if current_on_pallet:
         for mid, r in current_on_pallet.items():
             names.setdefault(mid, r.mpn.name)
@@ -547,7 +549,7 @@ def _infer_groups(lines, current_on_pallet):
     for l in parts:
         h = holders.get(fuzzy_key(l['part']), set())
         ordinary = h - mixed
-        if len(ordinary) == 1 and not (h & mixed):
+        if len(ordinary) == 1 and not (h & mixed) and fuzzy_key(l['part']) not in memory and not l.get('capacity'):
             board_of.setdefault(next(iter(ordinary)), []).append(l)
         else:
             to_mixed.append(l)

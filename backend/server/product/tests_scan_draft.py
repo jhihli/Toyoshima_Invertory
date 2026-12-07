@@ -143,7 +143,8 @@ class BuildDraftTests(Cl2Fixture):
         t = self.scan.transcription
         t['header_groups'] = []
         t['lines'] = [line(1, 'MT27528A0FCCR-FV', 1915), line(2, 'NQ356', 356), line(3, 'THGBR2G5D1JA00', 257),
-                      line(4, 'SLKM8', 3)]   # SLKM8 sits on several boards: the catch-all
+                      line(4, 'SLKM8', 3),   # SLKM8 sits on several boards: the catch-all
+                      line(5, 'NT5TU64M16HG', 9)]   # memory on one board only: still the catch-all
         d = self.draft()
         by = {m['name']: m for m in d['mpns']}
         self.assertEqual(set(by), {'MELLANOX000103', 'DEVICE-MIXED'})
@@ -151,7 +152,7 @@ class BuildDraftTests(Cl2Fixture):
         m = by['DEVICE-MIXED']
         self.assertIsNone(m['board_qty'])
         new = {c['part']: c for c in m['chips'] if not c['exists']}
-        self.assertEqual(set(new), {'THGBR2G5D1JA00', 'SLKM8'})
+        self.assertEqual(set(new), {'THGBR2G5D1JA00', 'SLKM8', 'NT5TU64M16HG'})
         self.assertTrue(all(c['apply'] and c['variable_qty'] for c in new.values()))
         self.assertTrue(any('No board types' in w for w in d['warnings']))
         self.assertEqual(d['errors'], [])
