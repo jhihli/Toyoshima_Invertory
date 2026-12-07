@@ -131,6 +131,38 @@ class BuildDraftTests(Cl2Fixture):
         self.assertEqual((l['part'], l['brand'], l['part_source']), ('SR3HG', 'Intel', 'candidate'))
         self.assertIn('part', l['yellow'])
 
+    def test_no_board_types_on_the_sheet_takes_them_from_the_parts(self):
+        """Pallet 05LP00092202-14: no header; Mellanox on its own board, the rest on DEVICE-MIXED."""
+        mixed = MPN.objects.create(name='DEVICE-MIXED')
+        Chip.objects.create(mpn=mixed, chip_mpn='NQ356', variable_qty=True)
+        mella = MPN.objects.create(name='MELLANOX000103')
+        Chip.objects.create(mpn=mella, chip_mpn='MT27528A0FCCR-FV')
+        line = lambda i, part, qty: {'index': i, 'column': 'left', 'brand_text': '', 'model_text': part,
+                                     'model_confidence': 'high', 'qty': qty, 'qty_confidence': 'high',
+                                     'model_candidates': []}
+        t = self.scan.transcription
+        t['header_groups'] = []
+        t['lines'] = [line(1, 'MT27528A0FCCR-FV', 1915), line(2, 'NQ356', 356), line(3, 'THGBR2G5D1JA00', 257),
+                      line(4, 'SLKM8', 3)]   # SLKM8 sits on several boards: the catch-all
+        d = self.draft()
+        by = {m['name']: m for m in d['mpns']}
+        self.assertEqual(set(by), {'MELLANOX000103', 'DEVICE-MIXED'})
+        self.assertEqual((by['MELLANOX000103']['board_qty'], by['MELLANOX000103']['inferred']), (1915, True))
+        m = by['DEVICE-MIXED']
+        self.assertIsNone(m['board_qty'])
+        new = {c['part']: c for c in m['chips'] if not c['exists']}
+        self.assertEqual(set(new), {'THGBR2G5D1JA00', 'SLKM8'})
+        self.assertTrue(all(c['apply'] and c['variable_qty'] for c in new.values()))
+        self.assertTrue(any('No board types' in w for w in d['warnings']))
+        self.assertEqual(d['errors'], [])
+
+        apply_draft(self.pallet, d)
+        self.assertEqual(set(self.pallet.pallet_mpns.values_list('mpn__name', 'board_qty')),
+                         {('MELLANOX000103', 1915), ('DEVICE-MIXED', None)})
+        self.assertTrue(Chip.objects.get(mpn=mixed, chip_mpn='THGBR2G5D1JA00').variable_qty)
+        # every line is linked to a chip (so it is stock)
+        self.assertEqual(self.pallet.checklists.exclude(model='').filter(chip=None).count(), 0)
+
     def test_a_loosely_similar_known_part_is_only_suggested_not_taken(self):
         self.scan.transcription['lines'].append({
             'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'D9T6Q', 'model_confidence': 'low',

@@ -269,6 +269,29 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         mpns.append(_resolve_group(key, g, ov['mpns'].get(key) or {}, prev_mpns.get(key),
                                    lines, cat, current_on_pallet, referenced,
                                    taken={m['mpn_id'] for m in mpns if m['mpn_id']}))
+    if not (t.get('header_groups') or []):
+        # No board types written (a pallet of mixed parts): take them from the parts.
+        inferred = _infer_groups(lines, current_on_pallet)
+        for g in inferred:
+            key = f"m{g['mpn_id']}"
+            prev_m = prev_mpns.get(key) or {}
+            m = _resolve_group(key, g, ov['mpns'].get(key) or {}, prev_m, lines, cat, current_on_pallet,
+                               referenced)
+            m['inferred'], m['mixed'] = True, g['mixed']
+            if g['mixed']:
+                # The catch-all board: its chips have no per-board count. New parts go in
+                # ticked (that is what this board is for), as modules like the rest.
+                was = {fuzzy_key(c['part']): c.get('apply') for c in prev_m.get('chips', [])}
+                for c in m['chips']:
+                    if not c['exists']:
+                        c['variable_qty'] = True
+                        c['apply'] = True if was.get(fuzzy_key(c['part'])) is None else bool(was[fuzzy_key(c['part'])])
+                m['yellow'] = [y for y in m['yellow'] if y != 'board_qty']
+            mpns.append(m)
+        if inferred:
+            warnings.append('No board types are written on this sheet; taken from the parts: '
+                            + ', '.join(f"{g['mpn_text']} ({', '.join(i['text'] for i in g['items'])})"
+                                        for g in inferred) + '. Check them.')
     # One board type per name: a second group with the same name is a variant whose suffix
     # (841631-001-X) was lost in reading, or the owner typed a name that is already used.
     seen = {}
@@ -498,6 +521,53 @@ def _resolve_group(key, g, ov, prev, lines, cat, current_on_pallet, referenced, 
     }
 
 
+def _infer_groups(lines, current_on_pallet):
+    """Board types for a sheet with none written. Candidates: the pallet's own board types,
+    else every catalog MPN. A part found on exactly one ordinary board type (one with a
+    per-board count) and on no catch-all goes to that board, with its line qty as the board
+    count (one per board, yellow); everything else goes to the catch-all board — an MPN whose
+    chips are all variable-qty, like DEVICE-MIXED — the one already holding most of them."""
+    parts = [l for l in lines if l['part']]
+    if not parts:
+        return []
+    chips = Chip.objects.exclude(mpn=None)
+    if current_on_pallet:
+        chips = chips.filter(mpn_id__in=list(current_on_pallet))
+    holders, mpn_chips, names = {}, {}, {}
+    for mid, name, part, var in chips.values_list('mpn_id', 'mpn__name', 'chip_mpn', 'variable_qty'):
+        names[mid] = name
+        mpn_chips.setdefault(mid, []).append(var)
+        holders.setdefault(fuzzy_key(part), set()).add(mid)
+    if current_on_pallet:
+        for mid, r in current_on_pallet.items():
+            names.setdefault(mid, r.mpn.name)
+    mixed = {mid for mid, v in mpn_chips.items() if v and all(v)}
+
+    board_of, to_mixed = {}, []
+    for l in parts:
+        h = holders.get(fuzzy_key(l['part']), set())
+        ordinary = h - mixed
+        if len(ordinary) == 1 and not (h & mixed):
+            board_of.setdefault(next(iter(ordinary)), []).append(l)
+        else:
+            to_mixed.append(l)
+
+    groups = []
+    for mid, ls in board_of.items():
+        qtys = [l['qty'] for l in ls if l['qty'] is not None]
+        groups.append({'mpn_id': mid, 'mpn_text': names[mid], 'mpn_confidence': 'low', 'mixed': False,
+                       'board_qty': max(qtys) if qtys else None, 'board_qty_confidence': 'low',
+                       'items': [{'text': l['part'], 'confidence': 'high'} for l in ls]})
+    if to_mixed and mixed:
+        def held(mid):
+            return sum(1 for l in to_mixed if mid in holders.get(fuzzy_key(l['part']), set()))
+        catch_all = max(sorted(mixed), key=lambda mid: (held(mid), len(mpn_chips[mid])))
+        groups.append({'mpn_id': catch_all, 'mpn_text': names[catch_all], 'mpn_confidence': 'low', 'mixed': True,
+                       'board_qty': None, 'board_qty_confidence': 'high',
+                       'items': [{'text': l['part'], 'confidence': 'high'} for l in to_mixed]})
+    return groups
+
+
 def _mark_alternates(chips, board_qty):
     """Parts written with counts that are each below the board count and add up to it
     (95 boards: SLKM8 74 + SR3HG 21) are alternates for ONE slot: every board has one of
@@ -717,7 +787,8 @@ def apply_draft(pallet, draft):
                     continue
                 ig = c.get('item_group') if c.get('item_group') in _ITEM_GROUPS else ''
                 have.append(Chip.objects.create(mpn=mpn, chip_mpn=part[:100], brand=brand_obj(c.get('brand')),
-                                                slot_group=(c.get('slot_group') or '')[:50], item_group=ig, qty=1))
+                                                slot_group=(c.get('slot_group') or '')[:50], item_group=ig, qty=1,
+                                                variable_qty=bool(c.get('variable_qty'))))
                 res['chips_created'] += 1
                 journal.append({'t': 'chip', 'id': have[-1].id})
             qty = _as_qty(m.get('board_qty'))

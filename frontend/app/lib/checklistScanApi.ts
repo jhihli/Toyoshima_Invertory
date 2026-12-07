@@ -14,6 +14,8 @@ export type ScanStatus = 'processing' | 'ready' | 'failed' | 'confirmed' | 'disc
 
 export interface DraftChip {
   part: string; brand: string; slot_group: string; item_group: string;
+  /** A catch-all board's part: no per-board count (created as variable qty). */
+  variable_qty?: boolean;
   /** Already on the MPN — nothing to add. */
   exists: boolean;
   /** Add it on confirm. Additions to a shared MPN start unticked. */
@@ -31,6 +33,10 @@ export interface DraftMpn {
   mpn_id: number | null; new_name: string; name: string;
   suggestions: { id: number; name: string; score: number }[];
   yellow: string[]; skip: boolean;
+  /** Not written on the sheet: taken from the parts (a sheet without board types). */
+  inferred?: boolean;
+  /** The catch-all board (every chip variable qty, e.g. DEVICE-MIXED): no board count. */
+  mixed?: boolean;
   chips: DraftChip[];
   unresolved: { text: string; options: string[] }[];
   notes: string[];

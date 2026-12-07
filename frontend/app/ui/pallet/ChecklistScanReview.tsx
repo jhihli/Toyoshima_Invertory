@@ -356,7 +356,9 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
     <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 14, opacity: m.skip ? 0.55 : 1 }}>
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 96px', gap: 8, alignItems: 'end' }}>
         <label style={{ display: 'block', minWidth: 0 }}>
-          <span style={miniLabel}>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b>
+          <span style={miniLabel}>{m.inferred
+            ? <>纸上没写 · 从型号推断{m.mixed ? '（杂项板，不计板数）' : '（板数 = 这几行的数量）'}</>
+            : <>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b></>}
             {m.match === 'near' && ' · close match, check it'}{m.match === 'new' && ' · not found — new MPN'}{m.match === 'dup' && ' · written twice — name this board'}</span>
           <select disabled={readOnly} value={m.mpn_id ?? 'new'}
             onChange={e => e.target.value === 'new' ? onOverride({ mpn_id: null, new_name: newName || m.text })
@@ -407,6 +409,7 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
             onChange={e => onChoose(x => { const t = x.chips.find(k => k.part === c.part); if (t) t.apply = e.target.checked; })} />
           <span>
             Add <b className="mono">{c.part}</b>{c.brand ? ` (${c.brand})` : ''}{c.slot_group ? `, slot ${c.slot_group}` : ''} to MPN <b>{m.name || m.text}</b>
+            {c.variable_qty && <span style={{ color: 'var(--ink-3)' }}> · 不计数量 (variable qty)</span>}
             {c.shared && <span style={{ color: '#a87a2b' }}> — affects all orders using this MPN</span>}
           </span>
         </label>
