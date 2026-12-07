@@ -24,8 +24,8 @@ from rest_framework.response import Response
 
 from . import scan_analyzer, scan_worker
 from .models import SO, ChecklistScan
-from .scan_draft import DraftError, apply_draft, build_draft, learn_from_confirm, preview_check, undo_confirm
-from .scan_match import fuzzy_key
+from .scan_draft import (DraftError, apply_draft, build_draft, label_so_reading, learn_from_confirm,
+                         preview_check, undo_confirm)
 from .views import IsAdminOrManager
 
 MAX_IMAGES = 20
@@ -198,7 +198,7 @@ def scan_rebuild(request, pk):
 
 def _label_so_mismatch(scan):
     so_text = ((scan.transcription or {}).get('label') or {}).get('so_number') or ''
-    if so_text and fuzzy_key(so_text) != fuzzy_key(scan.so.so_number):
+    if label_so_reading(so_text, scan.so.so_number) == 'other':
         return f'This sheet belongs to {so_text}, not {scan.so.so_number}; it cannot be confirmed here.'
     return None
 

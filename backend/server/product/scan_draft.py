@@ -189,6 +189,16 @@ def match_pallet(so, label_barcode):
     return hits[0] if len(hits) == 1 else None
 
 
+def label_so_reading(read, so_number):
+    """The SO read off the label vs. the order: None (same, or nothing read), 'cut' (the
+    sticker is cut: 'S05-00065' of S05-000657) or 'other'. One digit different is NOT
+    forgiven: SO numbers run in sequence, so that is usually another order's sheet."""
+    rk, sk = fuzzy_key(read), fuzzy_key(so_number)
+    if not rk or rk == sk:
+        return None
+    return 'cut' if len(rk) >= len(sk) - 2 and sk.startswith(rk) else 'other'
+
+
 def near_pallet(so, label_barcode):
     """The one pallet of `so` whose label differs from the reading by a single character
     (printed 05LP00092201-15 read as 06LP00092201-15). None when it's not exactly one."""
@@ -235,15 +245,12 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         'weight': parse_weight(label_in.get('weight_text', '')),
         'stored_weight': None, 'weight_mismatch': False,
     }
-    if label['so_number'] and fuzzy_key(label['so_number']) != fuzzy_key(so.so_number):
-        rk, sk = fuzzy_key(label['so_number']), fuzzy_key(so.so_number)
-        # Sticker cut ('S05-00065' of S05-000657). One digit different is NOT forgiven: SO
-        # numbers run in sequence, so that is usually another order's sheet.
-        if len(rk) >= len(sk) - 2 and sk.startswith(rk):
-            warnings.append(f"The label's SO was read as '{label['so_number']}' (cut off); "
-                            f"taken as {so.so_number}.")
-        else:
-            errors.append(f"This sheet belongs to {label['so_number']}, not {so.so_number}.")
+    so_read = label_so_reading(label['so_number'], so.so_number)
+    if so_read == 'cut':
+        warnings.append(f"The label's SO was read as '{label['so_number']}' (cut off); "
+                        f"taken as {so.so_number}.")
+    elif so_read == 'other':
+        errors.append(f"This sheet belongs to {label['so_number']}, not {so.so_number}.")
 
     if pallet is None and prev.get('pallet_id'):
         pallet = so.pallets.filter(pk=prev['pallet_id']).first()
