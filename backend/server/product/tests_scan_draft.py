@@ -190,6 +190,20 @@ class BuildDraftTests(Cl2Fixture):
         l = self.line(d, 5)
         self.assertEqual((l['part'], l['brand']), ('THGBR2G5D1JA00', 'TOSHIBA'))
 
+    def test_unreadable_part_takes_the_brands_only_known_part(self):
+        mlx = ChipBrand.objects.create(name='Mellanox')
+        Chip.objects.create(mpn=MPN.objects.create(name='MELLANOX000103'), chip_mpn='MT27528A0FCCR-FV', brand=mlx)
+        self.scan.transcription['lines'].append({
+            'index': 8, 'column': 'right', 'brand_text': 'MELLANOX', 'model_text': '3相', 'model_confidence': 'low',
+            'qty': 1915, 'qty_confidence': 'high', 'model_candidates': []})
+        l = self.line(self.draft(), 8)
+        self.assertEqual((l['part'], l['part_source']), ('MT27528A0FCCR-FV', 'brand'))
+        self.assertIn('part', l['yellow'])
+        # a brand with several parts guesses nothing (ALTERA has EP4CE1SF23C9LN on two boards: one part)
+        Chip.objects.create(mpn=self.m841, chip_mpn='5SGSKF40I3LNAC', brand=ChipBrand.objects.get(name='ALTERA'))
+        self.scan.transcription['lines'][-1].update(brand_text='ALTERA', model_text='相')
+        self.assertEqual(self.line(self.draft(), 8)['part_source'], 'unknown')
+
     def test_a_loosely_similar_known_part_is_only_suggested_not_taken(self):
         self.scan.transcription['lines'].append({
             'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'D9T6Q', 'model_confidence': 'low',

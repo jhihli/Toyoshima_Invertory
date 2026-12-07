@@ -95,6 +95,12 @@ class Catalog:
         hits = [e for e in self.parts.values() if same_part(e['part'], text)]
         return hits[0] if len(hits) == 1 else None
 
+    def only_part_of(self, brand):
+        """The brand's one part in the catalog, or None when it has none or several."""
+        b = (brand or '').upper()
+        hits = {e['part'] for e in self.parts.values() if b and (e['brand'] or '').upper() == b}
+        return hits.pop() if len(hits) == 1 else None
+
     def suggest(self, text, limit=3):
         k = fuzzy_key(text)
         if not k:
@@ -378,7 +384,13 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
         part, source = '', 'blank'
     else:
         part, source = _resolve_part(raw_model, candidates, cat, sheet_parts)
-    if source in ('candidate', 'near', 'unknown') or raw.get('model_confidence') == 'low':
+        # "3相" under MELLANOX: the part is unreadable but the brand was read, and that
+        # brand has only one part we know of — take it (yellow, the owner checks).
+        if source in ('near', 'unknown') and _garbled(raw_model) and brand_text:
+            only = cat.only_part_of(cat.brand_name(brand_text))
+            if only:
+                part, source = only, 'brand'
+    if source in ('candidate', 'near', 'unknown', 'brand') or raw.get('model_confidence') == 'low':
         yellow.append('part')
     sugg = []
     if source in ('candidate', 'near', 'unknown'):
@@ -405,6 +417,11 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
         'candidates': sugg, 'yellow': yellow,
         'action': None, 'row_id': None, 'existing': None, 'use_sheet': False, 'flag': '',
     }
+
+
+def _garbled(text):
+    """Not a part number at all: non-Latin characters or under four letters/digits."""
+    return any(ord(ch) > 127 for ch in text or '') or len(fuzzy_key(text)) < 4
 
 
 def _resolve_part(text, candidates, cat, sheet_parts=()):
