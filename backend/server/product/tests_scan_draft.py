@@ -268,6 +268,15 @@ class BuildDraftTests(Cl2Fixture):
         self.scan.transcription['lines'][-1].update(brand_text='ALTERA', model_text='相')
         self.assertEqual(self.line(self.draft(), 8)['part_source'], 'unknown')
 
+    def test_a_candidate_with_a_learned_meaning_takes_that_part(self):
+        Chip.objects.create(mpn=self.m841, chip_mpn='SH9M8GP1ATIOT')
+        Chip.objects.create(mpn=self.m789, chip_mpn='SH9M8GP1AT101')
+        ChecklistCorrection.record('chip_model', 'SH9M8GP1AT101', 'SH9M8GP1ATIOT')
+        self.scan.transcription['lines'].append({
+            'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'SH9M8GPIAT01', 'model_confidence': 'low',
+            'qty': 4, 'qty_confidence': 'high', 'model_candidates': ['SH9M8GP1AT101']})
+        self.assertEqual(self.line(self.draft(), 8)['part'], 'SH9M8GP1ATIOT')
+
     def test_a_loosely_similar_known_part_is_only_suggested_not_taken(self):
         self.scan.transcription['lines'].append({
             'index': 8, 'column': 'right', 'brand_text': '', 'model_text': 'D9T6Q', 'model_confidence': 'low',

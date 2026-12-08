@@ -556,6 +556,8 @@ def _resolve_part(text, candidates, cat, sheet_parts=()):
     if e:
         return e['part'], 'catalog'
     candidates = [c for c in candidates if candidate_score(text, c) >= AUTO_PICK]   # the rest stay suggestions
+    # a candidate the owner has renamed (SH9M8GP1AT101 → SH9M8GP1ATIOT) stands for its new name
+    candidates = [ChecklistCorrection.lookup('chip_model', c) or c for c in candidates]
     for c in candidates:
         e = cat.find(c)
         if e:
