@@ -486,15 +486,23 @@ def _fill_from_boards(lines, groups, cat, cap_overrides):
     todo = [l for l in lines if l['part'] and l['part_source'] in ('unknown', 'near')]
     if not boards or not todo:
         return False
-    names = {fuzzy_key(p): ' '.join(p.split())
-             for p in Chip.objects.filter(mpn_id__in=boards).values_list('chip_mpn', flat=True)}
+    names, slot = {}, {}
+    for p, g in Chip.objects.filter(mpn_id__in=boards).values_list('chip_mpn', 'slot_group'):
+        names[fuzzy_key(p)] = ' '.join(p.split())
+        if (g or '').strip():
+            slot[fuzzy_key(p)] = g.strip().upper()
     taken = {fuzzy_key(l['part']) for l in lines if l['part'] and l['part_source'] not in ('unknown', 'near')}
     spellings = {k: [p] + [was for was, res in cat.corrections if fuzzy_key(res) == k] for k, p in names.items()}
     changed = False
     for l in todo:
         scores = sorted(((max(candidate_score(l['part'], s) for s in spellings[k]), k)
                          for k in names if k not in taken), reverse=True)
-        if not scores or scores[0][0] < CANDIDATE_MIN or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.1):
+        close = len(scores) > 1 and scores[0][0] - scores[1][0] < 0.1
+        # two near-equal alternates of ONE slot (SH9M8GP1ATIOT / SH9M8GP1AT101): either counts
+        # the same — take the closer one
+        if close and slot.get(scores[0][1]) and slot.get(scores[0][1]) == slot.get(scores[1][1]):
+            close = len(scores) > 2 and scores[0][0] - scores[2][0] < 0.1
+        if not scores or scores[0][0] < CANDIDATE_MIN or close:
             continue
         k = scores[0][1]
         e = cat.find(names[k]) or {'part': names[k], 'brand': ''}

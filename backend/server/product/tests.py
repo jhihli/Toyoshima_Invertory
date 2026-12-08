@@ -1388,6 +1388,20 @@ class ChecklistCheckTests(TestCase):
         self.line('SR3HG', 21)
         self.assertEqual(self.slots(self.p.checklist_check())['SLKM8'], (386 + 95, 386 + 95, 'ok'))
 
+    def test_a_catch_all_board_listing_the_part_does_not_skip_its_check(self):
+        """DEVICE-MIXED (all variable-qty) also lists D9SFT: on 841631-001 it is still a 1G chip."""
+        mixed = MPN.objects.create(name='DEVICE-MIXED')
+        Chip.objects.create(mpn=mixed, chip_mpn='D9SFT', variable_qty=True)
+        Chip.objects.create(mpn=mixed, chip_mpn='MT27528A0FCCR-FV', variable_qty=True)
+        PalletMPN.objects.create(pallet=self.p, mpn=mixed, board_qty=None)
+        self.fill()
+        self.line('MT27528A0FCCR-FV', 5)
+        c = self.p.checklist_check()
+        self.assertEqual(self.slots(c)['1G'], (386, 386, 'ok'))
+        self.assertEqual(c['modules'], [{'label': 'MT27528A0FCCR-FV', 'actual': 5}])
+        Checklist.objects.filter(pallet=self.p, model='D9SFT').update(qty=300)
+        self.assertEqual(self.p.checklist_check()['status'], 'mismatch')
+
     def test_short_slot_is_a_mismatch(self):
         self.fill(slkm8=380)
         c = self.p.checklist_check()

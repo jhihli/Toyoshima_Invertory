@@ -197,7 +197,7 @@ class Pallet(models.Model):
         lines = list(self.checklists.all())
         rows = [r for r in self.pallet_mpns.all() if r.mpn_id]
 
-        group_of, module_of, part_label = {}, set(), {}
+        group_of, module_of, fixed, part_label = {}, set(), set(), {}
         for r in rows:
             for c in r.mpn.chips.all():
                 k = norm(c.chip_mpn)
@@ -206,8 +206,13 @@ class Pallet(models.Model):
                 part_label.setdefault(k, ' '.join(c.chip_mpn.split()))
                 if c.variable_qty:
                     module_of.add(k)
-                elif (c.slot_group or '').strip():
-                    group_of.setdefault(k, c.slot_group.strip())
+                else:
+                    fixed.add(k)
+                    if (c.slot_group or '').strip():
+                        group_of.setdefault(k, c.slot_group.strip())
+        # A part that is a fixed-count chip on one of the pallet's boards is checked there,
+        # even when a catch-all board (DEVICE-MIXED) also lists it as variable-qty.
+        module_of -= fixed
 
         # A part with no slot group whose name IS a slot group (SR3HG grouped 'SLKM8' as
         # SLKM8's alternate, SLKM8 itself ungrouped on an older board) is in that slot.
