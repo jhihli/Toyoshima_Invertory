@@ -201,16 +201,22 @@ class BuildDraftTests(Cl2Fixture):
                                            resolved='RAM-8G-PC3')
         t = self.scan.transcription
         t['label']['so_number'] = self.so.so_number[:-1]
-        t['lines'] = [line(1, 'BKOADCOM', 33), line(2, 'Altera', 33), line(3, '86B24x9 PC3', 33),
-                      line(4, 'THGBMFG6C1LBAIL', 17), line(5, 'JY995', 12)]
+        t['lines'] = [line(1, 'BKOADCOM', 33), line(2, 'Altera', 33), line(3, '86K 28X8 PC3', 33),
+                      line(4, 'THGBMFG6C1LBAIL', 17), line(5, 'TY995', 12)]
+        # the header crop caught the sticker and the printed form, not board notes
+        t['header_groups'] = [
+            {'mpn_text': self.so.so_number[-4:], 'board_qty': 6, 'items': [{'text': '39-9', 'confidence': 'low'}]},
+            {'mpn_text': '日期:', 'board_qty': None, 'items': []}]
         d = self.draft()
         self.assertEqual(d['errors'], [])
         self.assertTrue(any('cut off' in w for w in d['warnings']))
         l1, l2, l3 = (self.line(d, i) for i in (1, 2, 3))
         self.assertEqual((l1['part'], l1['part_source'], l1['brand']), ('BCM56960B1KFSBG', 'brand', 'Broadcom'))
         self.assertEqual(l2['part'], 'EP4CGX30CF23C8N')
-        self.assertIn('RAM-8G-PC3', l3['candidates'])
-        self.assertEqual(d['mpns'][0]['name'], 'DCS-7060CX-32S')
+        # unreadable lines: the board's parts not yet on the sheet, clearly closest
+        self.assertEqual((l3['part'], l3['part_source']), ('RAM-8G-PC3', 'board'))
+        self.assertEqual(self.line(d, 5)['part'], 'JY995')
+        self.assertEqual([m['name'] for m in d['mpns']], ['DCS-7060CX-32S'])
 
     def test_a_board_with_only_some_of_its_chips_is_not_inferred(self):
         """Pallet 11: an FPGA of DCS-7060CX-32S among other switches' chips is a mixed sheet."""

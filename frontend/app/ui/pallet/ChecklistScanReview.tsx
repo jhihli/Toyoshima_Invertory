@@ -61,6 +61,8 @@ function lineWhy(l: DraftLine) {
       ? `Part: read as ${read}, changed to the known part ${l.part} (handwriting look-alikes such as G/6, B/8, S/5). Check it.`
       : l.part_source === 'near'
         ? `Part: read as ${read}; the closest known part is ${l.part}. Check it.`
+        : l.part_source === 'board'
+          ? `Part: read as ${read}; the closest part of this board type not yet on the sheet is ${l.part}. Check it.`
         : l.part_source === 'brand'
           ? `Part: read as ${read} — only the brand was clear; ${l.part} is ${l.brand}'s only known part here. Check it.`
         : l.part_source === 'unknown'

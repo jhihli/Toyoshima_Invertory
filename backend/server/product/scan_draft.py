@@ -285,7 +285,8 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
 
     # ── lines: resolve parts first; header braces refer to them ('AL', '1G')
     lines = []
-    sheet_parts = [norm(p) for p in header_parts(t.get('header_groups') or [])]
+    groups_in = _real_groups(t.get('header_groups') or [], label_in, so.so_number)
+    sheet_parts = [norm(p) for p in header_parts(groups_in)]
     for raw in t.get('lines') or []:
         idx = raw.get('index')
         lo = (ov['lines'].get(str(idx)) or {}) if idx is not None else {}
@@ -295,7 +296,7 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     lines += _ng_lines(t.get('lines') or [], lines, pallet, ov)
 
     header_classes = []
-    for g in t.get('header_groups') or []:
+    for g in groups_in:
         for it in g.get('items') or []:
             c = capacity_class(it.get('text', ''))
             if c and c not in header_classes:
@@ -307,14 +308,16 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     current_on_pallet = {}
     if pallet is not None:
         current_on_pallet = {r.mpn_id: r for r in pallet.pallet_mpns.select_related('mpn')}
-    for gi, g in enumerate(t.get('header_groups') or []):
+    for gi, g in enumerate(groups_in):
         key = f'g{gi + 1}'
         mpns.append(_resolve_group(key, g, ov['mpns'].get(key) or {}, prev_mpns.get(key),
                                    lines, cat, current_on_pallet, referenced,
                                    taken={m['mpn_id'] for m in mpns if m['mpn_id']}))
-    if not (t.get('header_groups') or []):
+    if not groups_in:
         # No board types written (a pallet of mixed parts): take them from the parts.
         inferred = _infer_groups(lines, current_on_pallet)
+        if _fill_from_boards(lines, inferred, cat, ov['capacity']):
+            inferred = _infer_groups(lines, current_on_pallet)
         for g in inferred:
             key = f"m{g['mpn_id']}"
             prev_m = prev_mpns.get(key) or {}
@@ -453,6 +456,57 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
         'candidates': sugg, 'yellow': yellow,
         'action': None, 'row_id': None, 'existing': None, 'use_sheet': False, 'flag': '',
     }
+
+
+_FORM_WORDS = re.compile(r'日期|抄写|抄寫|客户|客戶|型号|型號|数量|數量|牌子')
+
+
+def _real_groups(groups, label, so_number):
+    """Header groups that are board notes, not the pallet sticker or the printed form caught
+    in the header crop ('0657' / '94-6' off the label of S05-000657 05LP00076594-6, '日期:')."""
+    stamp = fuzzy_key(f"{so_number} {label.get('so_number', '')} {label.get('pallet_barcode', '')}")
+    out = []
+    for g in groups:
+        text = g.get('mpn_text') or ''
+        k = fuzzy_key(text)
+        if _FORM_WORDS.search(text) and len(k) < 4:
+            continue
+        if k and stamp and k in stamp and all(fuzzy_key(it.get('text')) in stamp
+                                              for it in g.get('items') or []):
+            continue
+        out.append(g)
+    return out
+
+
+def _fill_from_boards(lines, groups, cat, cap_overrides):
+    """Board types taken from the parts: an unrecognised line ('86K 28X8 PC3', 'TY995') is
+    most likely one of those boards' parts that the sheet doesn't name yet. Take the one it
+    is clearly closest to (its own spelling or a learned reading of it), yellow."""
+    boards = [g['mpn_id'] for g in groups if not g['mixed']]
+    todo = [l for l in lines if l['part'] and l['part_source'] in ('unknown', 'near')]
+    if not boards or not todo:
+        return False
+    names = {fuzzy_key(p): ' '.join(p.split())
+             for p in Chip.objects.filter(mpn_id__in=boards).values_list('chip_mpn', flat=True)}
+    taken = {fuzzy_key(l['part']) for l in lines if l['part'] and l['part_source'] not in ('unknown', 'near')}
+    spellings = {k: [p] + [was for was, res in cat.corrections if fuzzy_key(res) == k] for k, p in names.items()}
+    changed = False
+    for l in todo:
+        scores = sorted(((max(candidate_score(l['part'], s) for s in spellings[k]), k)
+                         for k in names if k not in taken), reverse=True)
+        if not scores or scores[0][0] < CANDIDATE_MIN or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.1):
+            continue
+        k = scores[0][1]
+        e = cat.find(names[k]) or {'part': names[k], 'brand': ''}
+        l['part'], l['part_source'] = e['part'], 'board'
+        l['brand'] = l['brand'] or e['brand']
+        l['candidates'] = []
+        if 'part' not in l['yellow']:
+            l['yellow'].append('part')
+        l['capacity'], l['capacity_source'] = classify_capacity(l['part'], cat, cap_overrides)
+        taken.add(k)
+        changed = True
+    return changed
 
 
 def _parts_from_their_board(lines, cat, cap_overrides):
