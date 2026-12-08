@@ -117,6 +117,17 @@ class Catalog:
         t = ' '.join((text or '').split())
         return bool(t) and (t.upper() in self.brands or bool(ChecklistCorrection.lookup('brand_abbrev', t)))
 
+    def brand_like(self, text):
+        """A cell that is only a brand, allowing a slip of the pen ('BKOADCOM'): the canonical
+        brand name, or None. Only for a whole cell — never to split words off a part."""
+        t = ' '.join((text or '').split())
+        if self.is_brand(t):
+            return self.brand_name(t)
+        if len(fuzzy_key(t)) < 5:
+            return None
+        hits = [b for b in self.brands.values() if candidate_score(t, b) >= AUTO_PICK]
+        return hits[0] if len(hits) == 1 else None
+
     def brand_name(self, text):
         """Written brand → canonical name: owner abbreviation, else an existing ChipBrand
         (case-insensitive), else the text as written."""
@@ -388,10 +399,11 @@ def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
             cat.find(' '.join(toks[1:])) or cat.is_brand(toks[0])):
         brand_text, raw_model = toks[0], ' '.join(toks[1:])
 
-    if not brand_text and 'part' not in lo and cat.is_brand(raw_model):
-        # Only the brand line was read ('Broadcom'); its part line was lost. The part may
-        # still come from the sheet's board (_parts_from_their_board).
-        brand_text, raw_model = raw_model, ''
+    only_brand = None if brand_text or 'part' in lo else cat.brand_like(raw_model)
+    if only_brand:
+        # Only the brand line was read ('Broadcom', 'BKOADCOM'); its part line was lost. The
+        # part may still come from the sheet's board (_parts_from_their_board).
+        brand_text, raw_model = only_brand, ''
 
     candidates = [c for c in (raw.get('model_candidates') or []) if c]
     if 'part' in lo:

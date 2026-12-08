@@ -201,7 +201,7 @@ class BuildDraftTests(Cl2Fixture):
                                            resolved='RAM-8G-PC3')
         t = self.scan.transcription
         t['label']['so_number'] = self.so.so_number[:-1]
-        t['lines'] = [line(1, 'Broadcom', 33), line(2, 'Altera', 33), line(3, '86B24x9 PC3', 33),
+        t['lines'] = [line(1, 'BKOADCOM', 33), line(2, 'Altera', 33), line(3, '86B24x9 PC3', 33),
                       line(4, 'THGBMFG6C1LBAIL', 17), line(5, 'JY995', 12)]
         d = self.draft()
         self.assertEqual(d['errors'], [])
