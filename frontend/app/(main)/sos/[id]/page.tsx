@@ -335,16 +335,23 @@ export default function SODetailPage() {
       // the cut chips. Their checklist pieces per board type, split the same way:
       //   moduleQty      `${mpnId}|${chipKey}` → pieces of that module on that board type
       //   moduleQtyByMpn mpnId → all module pieces (taken out of the cut-chip total)
+      // A part is a module only on the board types that list it as variable qty: EP4CGX30 is
+      // per piece on DEVICE-MIXED but a cut chip on DCS-7060CX-32S, so it stays in DCS's cut total.
       const moduleKeys = new Set<string>();
+      const moduleOn = new Set<string>();   // `${mpnId}|${chipKey}`
       for (const b of allBoardData) {
-        for (const c of b.bomChips ?? []) if (c.variable_qty) moduleKeys.add(normalizeChipMpn(c.chip_mpn));
+        for (const c of b.bomChips ?? []) {
+          if (!c.variable_qty || !b.mpn) continue;
+          moduleKeys.add(normalizeChipMpn(c.chip_mpn));
+          moduleOn.add(`${b.mpn.id}|${normalizeChipMpn(c.chip_mpn)}`);
+        }
       }
       const moduleQty = new Map<string, number>();
       const moduleQtyByMpn = new Map<number, number>();
       for (const mk of moduleKeys) {
         const split = splitChecklistByBoard(splitRows, checklistLines.filter(l => l.chipKey === mk));
         for (const b of allBoardData) {
-          if (!b.mpn) continue;
+          if (!b.mpn || !moduleOn.has(`${b.mpn.id}|${mk}`)) continue;
           const q = split.get(`${b.pallet}|${b.mpn.id}`) ?? 0;
           moduleQty.set(`${b.mpn.id}|${mk}`, (moduleQty.get(`${b.mpn.id}|${mk}`) ?? 0) + q);
           moduleQtyByMpn.set(b.mpn.id, (moduleQtyByMpn.get(b.mpn.id) ?? 0) + q);
