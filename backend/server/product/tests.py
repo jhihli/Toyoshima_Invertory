@@ -1388,6 +1388,29 @@ class ChecklistCheckTests(TestCase):
         self.line('SR3HG', 21)
         self.assertEqual(self.slots(self.p.checklist_check())['SLKM8'], (386 + 95, 386 + 95, 'ok'))
 
+    def test_a_board_taking_1g_or_2g_checks_both_classes_together(self):
+        """841631-001-X's one memory position takes 1G (D9SFT) or 2G (H5TC2G63GFR) chips."""
+        x = MPN.objects.create(name='841631-001-X')
+        Chip.objects.create(mpn=x, chip_mpn='D9SFT', slot_group='1G')
+        Chip.objects.create(mpn=x, chip_mpn='H5TC2G63GFR', slot_group='2G')
+        PalletMPN.objects.create(pallet=self.p, mpn=x, board_qty=95)
+        self.assertEqual(x.slot_count, 1)
+        self.fill()
+        self.line('D9SFT', 72)
+        self.line('H5TC2G63GFR', 23)
+        c = self.p.checklist_check()
+        self.assertEqual(c['status'], 'ok', c)
+        self.assertEqual(self.slots(c)['1G/2G'], (386 + 95, 386 + 95, 'ok'))
+
+    def test_a_2g_board_beside_a_1g_board_is_checked_on_its_own(self):
+        y = MPN.objects.create(name='2G-ONLY')
+        Chip.objects.create(mpn=y, chip_mpn='H5TC2G63GFR', slot_group='2G')
+        PalletMPN.objects.create(pallet=self.p, mpn=y, board_qty=10)
+        self.fill()
+        self.line('H5TC2G63GFR', 10)
+        s = self.slots(self.p.checklist_check())
+        self.assertEqual((s['1G'], s['2G']), ((386, 386, 'ok'), (10, 10, 'ok')))
+
     def test_a_catch_all_board_listing_the_part_does_not_skip_its_check(self):
         """DEVICE-MIXED (all variable-qty) also lists D9SFT: on 841631-001 it is still a 1G chip."""
         mixed = MPN.objects.create(name='DEVICE-MIXED')

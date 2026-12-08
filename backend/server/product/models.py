@@ -218,8 +218,24 @@ class Pallet(models.Model):
         # SLKM8's alternate, SLKM8 itself ungrouped on an older board) is in that slot.
         group_names = {g.upper(): g for g in group_of.values()}
 
+        # Memory classes that share a board are that board's one memory position: 841631-001-X
+        # takes 1G or 2G chips, so its 1G and 2G pieces together equal its boards. Classes are
+        # merged only where some board holds both; elsewhere each class is checked on its own.
+        from .scan_match import capacity_class
+        merged = {}     # class → set of classes it is checked together with
+        for r in rows:
+            cls = {c.slot_group.strip() for c in r.mpn.chips.all()
+                   if not c.variable_qty and capacity_class((c.slot_group or '').strip())}
+            for g in list(cls):
+                cls |= merged.get(g, set())
+            for g in cls:
+                merged[g] = cls
+
         def slot_key(k):
             g = group_of.get(k) or group_names.get(k)
+            if g and len(merged.get(g, ())) > 1:
+                label = '/'.join(sorted(merged[g], key=lambda x: (len(x), x)))
+                return f'g:{label}', label
             return (f'g:{g}', g) if g else (f'm:{k}', part_label[k])
 
         slots = {}   # key -> {label, expected, actual, parts}
@@ -459,12 +475,14 @@ class MPN(models.Model):
         Variable-qty modules (Chip.variable_qty) are not slots at all: they are priced per
         piece, so they never divide the cut cost or count toward chips per board.
         """
+        from .scan_match import capacity_class
         slots = {}
         for c in self.chips.all():
             if c.id in exclude or c.variable_qty:
                 continue
             group = (c.slot_group or '').strip()
-            key = f'g:{group}' if group else f'c:{c.id}'
+            # Memory classes on one board (1G or 2G parts in its one memory position) are one slot.
+            key = 'mem' if capacity_class(group) else (f'g:{group}' if group else f'c:{c.id}')
             qty = c.qty if c.qty is not None else 1
             slots[key] = max(slots.get(key, 0), qty)
         return slots

@@ -49,8 +49,14 @@ export const qtyPerBoard = (c: Chip) => c.qty ?? 1;
 /** Variable-qty modules (RAM sticks) never share a slot, even when tagged Memory. */
 const group = (c: Chip) => (c.variable_qty ? '' : (c.slot_group ?? '').trim());
 
-/** Per-MPN slot key: same slot_group on the same MPN => one slot. Blank => its own slot. */
-export const mpnSlotKey = (c: Chip) => (group(c) ? `g:${group(c)}` : `c:${c.id}`);
+/** A memory capacity class ('1G', '2G', '512M') — same rule as the server's capacity_class. */
+export const isCapacityClass = (g: string) => /^\s*\d+(\.\d+)?\s*[GMT]\s*B?\s*$/i.test(g);
+
+/** Per-MPN slot key: same slot_group on the same MPN => one slot. Blank => its own slot.
+ *  Memory classes on one board are its one memory position (841631-001-X takes 1G or 2G
+ *  chips), so they share a slot here; Processing chips still counts each class apart. */
+export const mpnSlotKey = (c: Chip) =>
+  group(c) ? (isCapacityClass(group(c)) ? 'mem' : `g:${group(c)}`) : `c:${c.id}`;
 
 /**
  * SO-wide slot key: unions the same slot_group ACROSS MPNs. Blank slot_group falls back
@@ -168,26 +174,29 @@ export function buildGlobalSlots(
 
   for (const entry of ordered) {
     for (const slot of buildSlots(entry.chips)) {
-      // Every chip in a per-MPN slot shares the same slot_group, so any member yields
-      // the same global key. An untagged chip adopts the group its MPN uses elsewhere — a
+      // Keyed per chip: a board's memory position can hold 1G and 2G chips, and each class
+      // bills on its own line. An untagged chip adopts the group its MPN uses elsewhere — a
       // per-piece copy too (JY995 loose on DEVICE-MIXED is the same part as the 1G JY995 on a
       // switch board), or the part would get a second Processing chips row and count twice.
-      const head = slot.chips[0];
-      const adopted = group(head)
-        ? null
-        : groupOfChipMpn.get(normalizeChipMpn(head.chip_mpn));
-      const key = adopted ? `g:${adopted}` : globalSlotKey(head);
-      let gs = out.get(key);
-      if (!gs) {
-        gs = { key, label: '', chipMpns: [], processedQty: 0, failedQty: 0, date: '', chipIds: new Set() };
-        out.set(key, gs);
+      const touched = new Set<GlobalSlot>();
+      for (const c of slot.chips) {
+        const adopted = group(c) ? null : groupOfChipMpn.get(normalizeChipMpn(c.chip_mpn));
+        const key = adopted ? `g:${adopted}` : globalSlotKey(c);
+        let gs = out.get(key);
+        if (!gs) {
+          gs = { key, label: '', chipMpns: [], processedQty: 0, failedQty: 0, date: '', chipIds: new Set() };
+          out.set(key, gs);
+        }
+        const mpn = (c.chip_mpn ?? '').trim();
+        if (mpn && !gs.chipMpns.includes(mpn)) gs.chipMpns.push(mpn);
+        gs.label = gs.chipMpns.join('/');
+        gs.chipIds.add(c.id);
+        touched.add(gs);
       }
-      for (const mpn of slot.chipMpns) if (!gs.chipMpns.includes(mpn)) gs.chipMpns.push(mpn);
-      gs.label = gs.chipMpns.join('/');
-
-      gs.processedQty += entry.boardCount * slot.qtyPerBoard;
-      if (entry.latestDate > gs.date) gs.date = entry.latestDate;
-      for (const c of slot.chips) gs.chipIds.add(c.id);
+      for (const gs of touched) {
+        gs.processedQty += entry.boardCount * slot.qtyPerBoard;
+        if (entry.latestDate > gs.date) gs.date = entry.latestDate;
+      }
     }
   }
 
