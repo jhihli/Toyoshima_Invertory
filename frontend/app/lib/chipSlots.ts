@@ -54,7 +54,7 @@ export const isCapacityClass = (g: string) => /^\s*\d+(\.\d+)?\s*[GMT]\s*B?\s*$/
 
 /** Per-MPN slot key: same slot_group on the same MPN => one slot. Blank => its own slot.
  *  Memory classes on one board are its one memory position (841631-001-X takes 1G or 2G
- *  chips), so they share a slot here; Processing chips still counts each class apart. */
+ *  chips), so they share a slot here. */
 export const mpnSlotKey = (c: Chip) =>
   group(c) ? (isCapacityClass(group(c)) ? 'mem' : `g:${group(c)}`) : `c:${c.id}`;
 
@@ -63,7 +63,13 @@ export const mpnSlotKey = (c: Chip) =>
  * to the chip MPN, so SLKM8 appearing on 6 board MPNs still collapses to one row.
  */
 export const globalSlotKey = (c: Chip) =>
-  group(c) ? `g:${group(c)}` : `m:${normalizeChipMpn(c.chip_mpn)}`;
+  group(c) ? groupKey(group(c)) : `m:${normalizeChipMpn(c.chip_mpn)}`;
+
+/** Processing chips bills all memory as ONE line: every capacity class (1G, 2G, …) shares a
+ *  key, while each chip keeps its own class for the pallet count check. */
+function groupKey(g: string) {
+  return isCapacityClass(g) ? 'g:MEMORY' : `g:${g}`;
+}
 
 export interface Slot {
   key: string;
@@ -174,14 +180,13 @@ export function buildGlobalSlots(
 
   for (const entry of ordered) {
     for (const slot of buildSlots(entry.chips)) {
-      // Keyed per chip: a board's memory position can hold 1G and 2G chips, and each class
-      // bills on its own line. An untagged chip adopts the group its MPN uses elsewhere — a
+      // Keyed per chip (every memory class shares the one memory line). An untagged chip adopts the group its MPN uses elsewhere — a
       // per-piece copy too (JY995 loose on DEVICE-MIXED is the same part as the 1G JY995 on a
       // switch board), or the part would get a second Processing chips row and count twice.
       const touched = new Set<GlobalSlot>();
       for (const c of slot.chips) {
         const adopted = group(c) ? null : groupOfChipMpn.get(normalizeChipMpn(c.chip_mpn));
-        const key = adopted ? `g:${adopted}` : globalSlotKey(c);
+        const key = adopted ? groupKey(adopted) : globalSlotKey(c);
         let gs = out.get(key);
         if (!gs) {
           gs = { key, label: '', chipMpns: [], processedQty: 0, failedQty: 0, date: '', chipIds: new Set() };
