@@ -63,12 +63,14 @@ export const mpnSlotKey = (c: Chip) =>
  * to the chip MPN, so SLKM8 appearing on 6 board MPNs still collapses to one row.
  */
 export const globalSlotKey = (c: Chip) =>
-  group(c) ? groupKey(group(c)) : `m:${normalizeChipMpn(c.chip_mpn)}`;
+  group(c) ? groupKey(group(c), c.chip_mpn) : `m:${normalizeChipMpn(c.chip_mpn)}`;
 
 /** Processing chips bills all memory as ONE line: every capacity class (1G, 2G, …) shares a
- *  key, while each chip keeps its own class for the pallet count check. */
-function groupKey(g: string) {
-  return isCapacityClass(g) ? 'g:MEMORY' : `g:${g}`;
+ *  key, while each chip keeps its own class for the pallet count check. Any other group
+ *  (SLKM8 or SR3HG in one PCH position) is still one slot on the board, but each part number
+ *  bills on its own line — `m:` + the part, like an ungrouped chip. */
+function groupKey(g: string, chipMpn: string) {
+  return isCapacityClass(g) ? 'g:MEMORY' : `m:${normalizeChipMpn(chipMpn)}`;
 }
 
 export interface Slot {
@@ -186,7 +188,7 @@ export function buildGlobalSlots(
       const touched = new Set<GlobalSlot>();
       for (const c of slot.chips) {
         const adopted = group(c) ? null : groupOfChipMpn.get(normalizeChipMpn(c.chip_mpn));
-        const key = adopted ? groupKey(adopted) : globalSlotKey(c);
+        const key = adopted ? groupKey(adopted, c.chip_mpn) : globalSlotKey(c);
         let gs = out.get(key);
         if (!gs) {
           gs = { key, label: '', chipMpns: [], processedQty: 0, failedQty: 0, date: '', chipIds: new Set() };
