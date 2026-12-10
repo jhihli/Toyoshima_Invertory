@@ -125,13 +125,16 @@ export default function SODetailPage() {
     outWeightNet: acc.outWeightNet + (p.out_weight_net ? parseFloat(p.out_weight_net) : 0),
   }), { weight: 0, qty: 0, boardQty: 0, outWeightGross: 0, outWeightNet: 0 });
 
-  const boardPalletOptions = so.pallets.map(p => {
+  // Switch-group pallets have no board types (their chips are per piece on NETWORK-SWITCH-MIXED).
+  const switchIds = new Set(so.switch_pallet_ids ?? []);
+  const boardPallets = so.pallets.filter(p => !switchIds.has(p.id));
+  const boardPalletOptions = boardPallets.map(p => {
     const parts = [p.licence_number, p.gateload_number].filter(Boolean);
     const label = parts.length ? parts.join('-') : `#${String(p.pallet_seq).padStart(2, '0')}`;
     return { value: String(p.id), label: `#${String(p.pallet_seq).padStart(2, '0')} · ${label}` };
   });
   // Boards tab defaults to the first pallet until one is picked or deep-linked.
-  const boardsPallet = so.pallets.some(p => p.id === boardsPalletId) ? boardsPalletId : (so.pallets[0]?.id ?? null);
+  const boardsPallet = boardPallets.some(p => p.id === boardsPalletId) ? boardsPalletId : (boardPallets[0]?.id ?? null);
 
   // Pallet handlers
   const handleUpdatePallet = async (pId: number, patch: Partial<Pallet>) => {
@@ -1119,7 +1122,9 @@ export default function SODetailPage() {
             onAdd={() => setAddPalletOpen(true)}
             onUpdate={handleUpdatePallet}
             onDelete={setDeletePalletId}
-            onGoToBoards={palletId => { setBoardsPalletId(palletId); setTab('boards'); }}
+            onGoToBoards={palletId => switchIds.has(palletId)
+              ? router.push(`/sos/${soId}/pallets/${palletId}`)
+              : (setBoardsPalletId(palletId), setTab('boards'))}
             onGoToBoxes={palletId => router.push(`/sos/${soId}/pallets/${palletId}`)}
             onGoToChecklist={palletId => router.push(`/sos/${soId}/pallets/${palletId}/checklist`)}
             onNgSaved={loadSO}

@@ -81,7 +81,12 @@ class PalletSerializer(serializers.ModelSerializer):
         """A switch group's 清單 stays on its first pallet: refuse an edit or a new pallet that
         would move the group's first pallet away from the one holding its lines."""
         so = self.instance.so if self.instance else attrs.get('so')
-        if so is not None and so.switch_group and ('material_type' in attrs or 'pallet_seq' in attrs):
+        # Only a change that can move the group counts (the edit form always sends material_type).
+        moves = (not self.instance and ('material_type' in attrs or 'pallet_seq' in attrs)) or (
+            self.instance is not None and (
+                attrs.get('material_type', self.instance.material_type) != self.instance.material_type
+                or attrs.get('pallet_seq', self.instance.pallet_seq) != self.instance.pallet_seq))
+        if so is not None and so.switch_group and moves:
             would = []
             for p in so.pallets.all():
                 if self.instance and p.pk == self.instance.pk:

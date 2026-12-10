@@ -699,3 +699,20 @@ class SwitchGroupDraftTests(TestCase):
         apply_draft(self.anchor, build_draft(self.scan(self.anchor)))
         d = build_draft(self.scan(self.board, lines=[_sline(1, 'NEWPART1', 4), _sline(2, 'NQ356', 2)]))
         self.assertEqual([m['name'] for m in d['mpns']], ['DEVICE-MIXED'])
+
+    def test_stale_board_draft_on_a_switch_pallet_is_refused(self):
+        """A draft built before the flag was turned on must not write lines onto a switch pallet."""
+        self.so.switch_group = False
+        self.so.save()
+        for pallet in (self.sw3, self.anchor):
+            d = build_draft(self.scan(pallet))
+            self.assertIs(d['switch'], False)
+            self.so.switch_group = True
+            self.so.save()
+            with self.assertRaises(DraftError) as e:
+                apply_draft(pallet, d)
+            self.assertEqual(e.exception.status, 409)
+            self.so.switch_group = False
+            self.so.save()
+        self.assertEqual(Checklist.objects.filter(pallet__so=self.so).count(), 0)
+        self.assertEqual(PalletMPN.objects.filter(pallet__so=self.so).count(), 0)

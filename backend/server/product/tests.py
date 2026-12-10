@@ -1660,3 +1660,12 @@ class SwitchGroupModelTests(TestCase):
         self.assertTrue(data['switch_group'])
         self.assertEqual(data['switch_pallet_ids'], [self.p2.id, self.p3.id, self.p4.id])
         self.assertEqual(data['switch_anchor_id'], self.p2.id)
+
+    def test_lines_on_a_member_pallet_dont_block_ordinary_pallet_edits(self):
+        """The edit form always sends material_type; an unchanged one must not trip the guard."""
+        self.so.switch_group = True
+        self.so.save()
+        self.fill(self.p3)      # e.g. added by the scanner app
+        resp = self.client.put(f'/product/sos/{self.so.id}/pallets/{self.p1.id}/',
+                               {'material_type': 'PCB1', 'location': 'B2'}, format='json')
+        self.assertEqual(resp.status_code, 200)

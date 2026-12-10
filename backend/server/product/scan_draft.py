@@ -982,6 +982,12 @@ def apply_draft(pallet, draft):
     trailing row. A line's chip is chosen here, from the pallet's own MPNs."""
     if draft.get('pallet_id') != pallet.id:
         raise DraftError('This draft is for a different pallet; rebuild it.')
+    # A draft built before the order's switch group changed (flag turned on, pallets retyped)
+    # would put board types or lines where the group doesn't allow them.
+    anchor = pallet.so.switch_anchor()
+    is_anchor = anchor is not None and anchor.pk == pallet.pk
+    if bool(draft.get('switch')) != is_anchor or (anchor is not None and pallet.is_switch and not is_anchor):
+        raise DraftError("The order's switch group changed since this draft was built; rebuild it.", 409)
     res = {'mpns_created': 0, 'chips_created': 0, 'brands_created': 0, 'pallet_mpns_created': 0,
            'pallet_mpns_updated': 0, 'filled': 0, 'replaced': 0, 'created': 0, 'deleted': 0}
     journal = res['journal'] = []          # every write, in order, for undo_confirm()
