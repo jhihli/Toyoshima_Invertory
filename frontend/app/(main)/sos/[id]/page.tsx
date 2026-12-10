@@ -1109,6 +1109,8 @@ export default function SODetailPage() {
         {tab === 'pallets' && (
           <PalletsTab
             pallets={so.pallets}
+            switchIds={so.switch_pallet_ids ?? []}
+            anchorId={so.switch_anchor_id ?? null}
             effectiveRule={effectiveRule}
             ruleIsOverride={!!ruleIsOverride}
             vendorName={so.vendor_name}
@@ -1469,8 +1471,11 @@ function ChecklistFlag({ status, onClick }: { status?: Pallet['checklist_status'
   );
 }
 
-function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, palletTotal, addDisabled, onAdd, onUpdate, onDelete, onGoToBoards, onGoToBoxes, onGoToChecklist, onNgSaved }: {
-  pallets: Pallet[]; effectiveRule: string; ruleIsOverride: boolean; vendorName: string;
+function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverride, vendorName, palletTotal, addDisabled, onAdd, onUpdate, onDelete, onGoToBoards, onGoToBoxes, onGoToChecklist, onNgSaved }: {
+  pallets: Pallet[];
+  /** The switch group (SO.switch_pallet_ids / switch_anchor_id): shown as one row. */
+  switchIds: number[]; anchorId: number | null;
+  effectiveRule: string; ruleIsOverride: boolean; vendorName: string;
   palletTotal: { weight: number; qty: number; boardQty: number; outWeightGross: number; outWeightNet: number }; addDisabled: boolean;
   onAdd: () => void; onUpdate: (id: number, p: Partial<Pallet>) => void; onDelete: (id: number) => void;
   onGoToBoards: (palletId: number) => void;
@@ -1485,6 +1490,34 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
   const ngTotal = pallets.reduce((n, p) => n + (p.ng_qty ?? 0), 0);
   const [lightbox, setLightbox] = useState<PalletLightboxState | null>(null);
   const isMobile = useIsMobile();
+
+  // The switch group collapses into one row (at its first pallet's place); expanded, its
+  // pallets follow that row, indented.
+  const [groupOpen, setGroupOpen] = useState(false);
+  const inGroup = new Set(switchIds);
+  const members = pallets.filter(p => inGroup.has(p.id));
+  const anchor = members.find(p => p.id === anchorId) ?? members[0] ?? null;
+  const sumOf = (f: (p: Pallet) => string | null | undefined) => members.reduce((n, p) => n + (f(p) ? parseFloat(f(p) as string) : 0), 0);
+  const group = anchor && {
+    weight: sumOf(p => p.in_weight_gross), actual: sumOf(p => p.actual_weight),
+    outGross: sumOf(p => p.out_weight_gross), outNet: sumOf(p => p.out_weight_net),
+    qty: members.reduce((n, p) => n + p.qty, 0), ng: members.reduce((n, p) => n + (p.ng_qty ?? 0), 0),
+    gateloads: [members[0].gateload_number, members[members.length - 1].gateload_number].filter(Boolean),
+  };
+  const groupedRows = (row: (p: Pallet, member: boolean) => React.ReactNode, groupRow: () => React.ReactNode) =>
+    pallets.map(p => {
+      if (!anchor || !inGroup.has(p.id)) return row(p, false);
+      if (p.id !== members[0].id) return null;
+      return (
+        <React.Fragment key={`switch-group-${p.id}`}>
+          {groupRow()}
+          {groupOpen && members.map(m => row(m, true))}
+        </React.Fragment>
+      );
+    });
+  const chevron = (
+    <span style={{ display: 'inline-block', width: 12, transition: 'transform .15s', transform: groupOpen ? 'rotate(90deg)' : 'none', color: 'var(--ink-3)' }}>▸</span>
+  );
 
   return (
     <>
@@ -1503,9 +1536,9 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
         /* Mobile: pallet cards */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {pallets.length === 0 && <Empty label="No pallets yet" sub="Click 'Add pallet' to start." />}
-          {pallets.map(p => (
+          {groupedRows((p, member) => (
             <div key={p.id} onClick={() => onGoToBoards(p.id)}
-              style={{ background: 'var(--surface)', border: '1px solid var(--hair)', borderRadius: 4, padding: 14, cursor: 'pointer' }}>
+              style={{ background: 'var(--surface)', border: '1px solid var(--hair)', borderRadius: 4, padding: 14, cursor: 'pointer', marginLeft: member ? 16 : 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
                   {(() => {
@@ -1547,6 +1580,29 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
                   style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', color: 'var(--ink-3)' }}>
                   NG <span className="num" style={{ color: p.ng_qty ? 'var(--err)' : 'var(--ink-2)' }}>{p.ng_qty || 0}</span>
                 </button>
+              </div>
+            </div>
+          ), () => anchor && group && (
+            <div onClick={() => setGroupOpen(o => !o)}
+              style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)', borderRadius: 4, padding: 14, cursor: 'pointer' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                  {chevron} Network Switch · <span className="num">{members.length}</span> pallets
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} onClick={e => e.stopPropagation()}>
+                  <PalletScansButton soId={anchor.so} palletId={anchor.id} count={anchor.scan_count} label={ngLabel(anchor)} style={rowBtn} onApplied={onNgSaved} />
+                  <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={checklistTone(anchor).title}><BoxIcon size={17} /></button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 5, fontSize: 11.5, color: 'var(--ink-3)', flexWrap: 'wrap' }}>
+                <span className="num">{group.weight.toFixed(2)} lb</span>
+                <span style={{ color: 'var(--hair-strong)' }}>·</span>
+                <span>Pallet qty <span className="num" style={{ color: 'var(--ink-2)' }}>{group.qty}</span></span>
+                <span style={{ color: 'var(--hair-strong)' }}>·</span>
+                <span>清單 on <span className="mono">{ngLabel(anchor)}</span></span>
+                <ChecklistFlag status={anchor.checklist_status} onClick={() => onGoToChecklist(anchor.id)} />
+                <span style={{ color: 'var(--hair-strong)' }}>·</span>
+                <span>NG <span className="num" style={{ color: group.ng ? 'var(--err)' : 'var(--ink-2)' }}>{group.ng}</span></span>
               </div>
             </div>
           ))}
@@ -1593,11 +1649,11 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
               </tr>
             </thead>
             <tbody>
-              {pallets.map(p => (
+              {groupedRows((p, member) => (
                 <tr key={p.id} onClick={() => onGoToBoards(p.id)}
-                  style={{ borderBottom: '1px solid var(--hair)', cursor: 'pointer' }}
+                  style={{ borderBottom: '1px solid var(--hair)', cursor: 'pointer', background: member ? 'var(--surface-2)' : undefined }}
                   onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'var(--surface-2)'}
-                  onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = ''}>
+                  onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = member ? 'var(--surface-2)' : ''}>
                   <td style={tdS} onClick={e => e.stopPropagation()}>
                     {(() => {
                       const imgs = palletImgs(p);
@@ -1617,7 +1673,7 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
                       );
                     })()}
                   </td>
-                  <td style={{ ...tdS, fontSize: 12 }} className="mono">
+                  <td style={{ ...tdS, fontSize: 12, paddingLeft: member ? 28 : (tdS as React.CSSProperties).paddingLeft }} className="mono">
                     {p.licence_number || <span style={{ color: 'var(--ink-5)' }}>—</span>}
                     <ChecklistFlag status={p.checklist_status} onClick={() => onGoToChecklist(p.id)} />
                   </td>
@@ -1653,6 +1709,44 @@ function PalletsTab({ pallets, effectiveRule, ruleIsOverride, vendorName, pallet
                       <button onClick={e => { e.stopPropagation(); onGoToBoxes(p.id); }} style={{ ...rowBtn, color: checklistTone(p).color }} title={checklistTone(p).title}><BoxIcon size={17} /></button>
                       <button onClick={e => { e.stopPropagation(); setEditingPallet(p); }} style={rowBtn} title="Edit"><EditIcon size={17} /></button>
                       <button onClick={e => { e.stopPropagation(); onDelete(p.id); }} style={rowBtn} title="Delete"><TrashIcon size={17} /></button>
+                    </div>
+                  </td>
+                </tr>
+              ), () => anchor && group && (
+                <tr key="switch-group" onClick={() => setGroupOpen(o => !o)}
+                  style={{ borderBottom: '1px solid var(--hair)', cursor: 'pointer', background: 'var(--accent-light, #eef4ef)' }}
+                  title={groupOpen ? 'Hide the switch pallets' : 'Show the switch pallets'}>
+                  <td style={tdS} onClick={e => e.stopPropagation()}>
+                    {(() => {
+                      const imgs = palletImgs(anchor);
+                      if (!imgs.length) return null;
+                      return (
+                        <div style={{ cursor: 'zoom-in', lineHeight: 0 }} onClick={() => setLightbox({ images: imgs, index: 0 })}>
+                          <img src={imgs[0].src} alt="" style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', display: 'block' }} />
+                        </div>
+                      );
+                    })()}
+                  </td>
+                  <td style={{ ...tdS, fontSize: 12, fontWeight: 600 }}>
+                    {chevron} Network Switch · <span className="num">{members.length}</span> pallets
+                    <ChecklistFlag status={anchor.checklist_status} onClick={() => onGoToChecklist(anchor.id)} />
+                    <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-4)' }}>清單 on <span className="mono">{ngLabel(anchor)}</span></div>
+                  </td>
+                  <td style={{ ...tdS, fontSize: 12 }} className="mono">{group.gateloads.length ? group.gateloads.join('–') : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.weight.toFixed(2)}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.actual ? group.actual.toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.outGross ? group.outGross.toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.outNet ? group.outNet.toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td style={tdS}>Network Switch</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.qty}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{<span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td className="num" style={{ ...tdS, textAlign: 'center' }}>
+                    {group.ng ? <Badge tone="err" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{group.ng}</Badge> : <span style={{ color: 'var(--ink-5)' }}>—</span>}
+                  </td>
+                  <td style={{ ...tdS, textAlign: 'right' }} onClick={e => e.stopPropagation()}>
+                    <div style={{ display: 'inline-flex', gap: 4 }}>
+                      <PalletScansButton soId={anchor.so} palletId={anchor.id} count={anchor.scan_count} label={ngLabel(anchor)} style={rowBtn} onApplied={onNgSaved} />
+                      <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={checklistTone(anchor).title}><BoxIcon size={17} /></button>
                     </div>
                   </td>
                 </tr>
