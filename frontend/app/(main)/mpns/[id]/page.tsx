@@ -305,7 +305,10 @@ export default function MPNDetailPage() {
                     <td style={{ ...chipTdS, textAlign: 'right' }} className="num"
                       title={chip.variable_qty ? 'Per piece — billed separately from the board cut cost' : undefined}>
                       {chip.variable_qty
-                        ? (chip.chip_cost != null ? Number(chip.chip_cost).toFixed(3) : <span style={{ color: 'var(--ink-4)' }}>—</span>)
+                        ? (chip.chip_cost != null ? Number(chip.chip_cost).toFixed(3)
+                          // A per-piece chip with no price bills $0 in the export: make it stand out.
+                          : <span style={{ background: '#fff4d6', color: '#8a5a00', padding: '1px 5px', borderRadius: 2, fontSize: 12 }}
+                              title="Per piece with no price — bills $0 until one is set">— no price</span>)
                         : mpn.cutboard_cost != null && nSlots > 0
                         ? (Number(mpn.cutboard_cost) / nSlots).toFixed(3)
                         : <span style={{ color: 'var(--ink-4)' }}>—</span>}

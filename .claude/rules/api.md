@@ -8,6 +8,11 @@ description: API endpoints reference and error handling for TGT Inventory
 | GET | `user-info/` | Current user info |
 | POST | `register/` | Create new user |
 
+## Sales orders (`/product/`)
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET/PUT/DELETE | `sos/<id>/` | SO detail / edit. `switch_group` (bool) is writable — 400 `{"error"}` when switch lines sit on several pallets; `switch_pallet_ids`, `switch_anchor_id` read-only. Pallet PUT/DELETE also 400 when it would move the switch group's first pallet while it holds lines |
+
 ## Checklist photo scans (`/product/`, JWT, admin/manager only)
 | Method | Path | Purpose |
 |--------|------|---------|

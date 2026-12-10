@@ -382,6 +382,22 @@ scans; crops/prompt in both `product/bid_reader.py` and the agent's `profiles.py
 - The per-SO MSFT export is unchanged; what is still for sale is exported from the inventory tab
   (Bid_Template_Chip format, Quantity = available).
 
+### Network switch group (交换机合并清单)
+
+Spec: `docs/superpowers/specs/2026-12-10-network-switch-group-design.md`. `SO.switch_group`
+(default off — every order before 2026-12-10 is untouched). On: the order's pallets whose
+`material_type` contains "switch" (`Pallet.is_switch`) are one group (`SO.switch_pallets()`);
+its one 清單 (several pages ok) lives on the first of them (`SO.switch_anchor()`), barcodes
+`{anchor barcode}-{n}` as usual — no scanner change. Every switch chip is per piece on the MPN
+`NETWORK-SWITCH-MIXED` (`SWITCH_MPN_NAME`, seeded by 0061; never chosen as a board pallet's
+catch-all — that stays DEVICE-MIXED); no board count, no per-board check, billed per piece at
+`chip_cost` in Activity Based like DEVICE-MIXED. A switch sheet's header is ignored; a sheet
+labelled with another switch pallet moves to the anchor (`scan_draft.build_draft`, draft
+`switch`). New switch chips copy type/item group/description from the same part elsewhere and
+a price only from a per-piece copy. `SO.switch_group_problem()` refuses turning the flag on with
+switch lines on several pallets, and moving/deleting an anchor that holds lines. The Pallets
+table shows the group as one row (`switch_pallet_ids` / `switch_anchor_id` from the API).
+
 ### Pallet mode rules for seed data / tests
 
 - Per Pallet vendors (MSFT, Dell, Lenovo): `qty=1` on every Pallet row

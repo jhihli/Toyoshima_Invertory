@@ -1,6 +1,6 @@
 # Network switch group (交换机合并清单)
 
-Date: 2026-12-10. Status: design, awaiting owner approval.
+Date: 2026-12-10. Status: implemented.
 
 ## Problem
 
