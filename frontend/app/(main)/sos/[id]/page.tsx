@@ -1514,7 +1514,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
     weight: sumOf(p => p.in_weight_gross), actual: sumOf(p => p.actual_weight),
     outGross: sumOf(p => p.out_weight_gross), outNet: sumOf(p => p.out_weight_net),
     qty: members.reduce((n, p) => n + p.qty, 0), ng: members.reduce((n, p) => n + (p.ng_qty ?? 0), 0),
-    gateloads: [members[0].gateload_number, members[members.length - 1].gateload_number].filter(Boolean),
+    gateloads: members.map(m => m.gateload_number).filter(Boolean),
   };
   const groupedRows = (row: (p: Pallet, member: boolean) => React.ReactNode, groupRow: () => React.ReactNode) =>
     pallets.map(p => {
@@ -1743,7 +1743,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                     {chevron} <span className="num">{members.length}</span> Pallets
                     <ChecklistFlag status={anchor.checklist_status} onClick={() => onGoToChecklist(anchor.id)} />
                   </td>
-                  <td style={{ ...tdS, fontSize: 12 }} className="mono">{group.gateloads.length ? group.gateloads.join('–') : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
+                  <td style={{ ...tdS, fontSize: 10.5, lineHeight: 1.35, maxWidth: 130, whiteSpace: 'normal' }} className="mono">{group.gateloads.length ? group.gateloads.map(g => `#${g}`).join(', ') : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.weight.toFixed(2)}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.actual ? group.actual.toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.outGross ? group.outGross.toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
