@@ -138,16 +138,18 @@ export default function SODetailPage() {
     try {
       const updated = await api.pallets.update(soId, pId, patch);
       setSo(s => s ? { ...s, pallets: s.pallets.map(p => p.id === pId ? updated : p) } : s);
+      if (so.switch_group) loadSO();     // the switch group (its pallets / first pallet) may change
       toast('Pallet updated');
-    } catch { toast('Failed to update pallet'); }
+    } catch (e) { toast(serverError(e, 'Failed to update pallet')); }
   };
 
   const handleDeletePallet = async (pId: number) => {
     try {
       await api.pallets.delete(soId, pId);
       setSo(s => s ? { ...s, pallets: s.pallets.filter(p => p.id !== pId) } : s);
+      if (so.switch_group) loadSO();
       toast('Pallet removed');
-    } catch { toast('Failed to delete pallet'); }
+    } catch (e) { toast(serverError(e, 'Failed to delete pallet')); }
   };
 
   const handleAddPallet = async (data: { in_weight_gross: string; actual_weight: string; out_weight_gross: string; out_weight_net: string; material_type: string; qty: string; licence_number: string; gateload_number: string; pendingPhotos?: string[] }) => {
@@ -201,7 +203,7 @@ export default function SODetailPage() {
       setSo(s => s ? { ...s, ...updated } : s);
       setEditMeta(false);
       toast('SO updated');
-    } catch { toast('Failed to update SO'); }
+    } catch (e) { toast(serverError(e, 'Failed to update SO')); }
   };
 
   const handlePhotoFiles = async (files: FileList | null) => {
@@ -1854,6 +1856,19 @@ function EditPalletModal({ open, pallet, effectiveRule, onClose, onSave }: {
   );
 }
 
+/** The server's {"error": ...} message out of an api.ts error ("PUT … failed (400): {…}"). */
+function serverError(e: unknown, fallback: string): string {
+  const m = e instanceof Error ? e.message.match(/\{[\s\S]*\}$/) : null;
+  try {
+    const v = m ? JSON.parse(m[0]).error : null;
+    return Array.isArray(v) ? String(v[0]) : typeof v === 'string' ? v : fallback;
+  } catch { return fallback; }
+}
+
+/** Same rule as the server's Pallet.is_switch — only for the Edit SO preview of a flag
+ *  not saved yet; everywhere else the group comes from so.switch_pallet_ids. */
+const isSwitchPallet = (p: Pallet) => (p.material_type || '').toLowerCase().includes('switch');
+
 // ─── Edit SO Modal ────────────────────────────────────────────────
 function EditSOModal({ open, so, vendors, onClose, onSave }: {
   open: boolean; so: SODetail; vendors: Vendor[];
@@ -1866,8 +1881,12 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
   const [note, setNote] = useState(so.note);
   const [tantalumWeight, setTantalumWeight] = useState(so.tantalum_weight ? String(parseFloat(so.tantalum_weight)) : '');
   const [tantalumUnit, setTantalumUnit] = useState<string>(so.tantalum_unit || 'lb');
+  const [switchGroup, setSwitchGroup] = useState(!!so.switch_group);
+  const switchPallets = [...so.pallets].filter(isSwitchPallet).sort((a, b) => a.pallet_seq - b.pallet_seq);
+  const plabel = (p: Pallet) => p.licence_number || `Pallet #${p.pallet_seq}`;
   useEffect(() => {
     if (open) {
+      setSwitchGroup(!!so.switch_group);
       setSoNumber(so.so_number); setVendorId(String(so.vendor));
       setInboundDate(so.inbound_date); setOutboundDate(so.outbound_date ?? '');
       setNote(so.note);
@@ -1879,7 +1898,7 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
     <Modal open={open} onClose={onClose} title={`Edit ${so.so_number}`} width={560}
       footer={<>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => onSave({ so_number: soNumber, vendor: +vendorId, inbound_date: inboundDate, outbound_date: outboundDate || null, tantalum_weight: tantalumWeight.trim() || null, tantalum_unit: tantalumUnit, note } as any)}>Save</Button>
+        <Button variant="primary" onClick={() => onSave({ so_number: soNumber, vendor: +vendorId, inbound_date: inboundDate, outbound_date: outboundDate || null, tantalum_weight: tantalumWeight.trim() || null, tantalum_unit: tantalumUnit, note, switch_group: switchGroup } as any)}>Save</Button>
       </>}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
         <Field label="SO Number"><Input value={soNumber} onChange={setSoNumber} /></Field>
@@ -1894,6 +1913,24 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
             <Input value={tantalumWeight} onChange={setTantalumWeight} type="number" placeholder="Total for the SO" />
             <Select value={tantalumUnit} onChange={setTantalumUnit} options={[{ value: 'lb', label: 'lb' }, { value: 'g', label: 'g' }]} />
           </div>
+        </Field>
+        <Field label="交换机合并清单 / Switch group" span={2}>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" checked={switchGroup} onChange={e => setSwitchGroup(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>
+              Network Switch pallets are one group: one 清單 on the first of them, every chip priced per
+              piece on NETWORK-SWITCH-MIXED, no board count.
+              {switchGroup && (
+                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--ink-3)' }}>
+                  {switchPallets.length
+                    ? <>Group: {switchPallets.map((p, i) => (
+                        <span key={p.id} className="mono">{i ? ', ' : ''}{plabel(p)}{i === 0 ? ' (first — holds the 清單)' : ''}</span>
+                      ))}</>
+                    : <span style={{ color: 'var(--ink-4)' }}>No pallet&apos;s material type contains &quot;switch&quot;.</span>}
+                </span>
+              )}
+            </span>
+          </label>
         </Field>
         <Field label="Note" span={2}>
           <textarea value={note} onChange={e => setNote(e.target.value)} rows={3}

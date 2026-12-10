@@ -328,10 +328,11 @@ function BoardsSection({ draft, readOnly, mpnOptions, isMobile, onChoose, onOver
   onChoose: (m: (d: ScanDraft) => void) => void; onOverride: (o: ScanOverrides) => void;
 }) {
   return (
-    <Section title="Board types (MPN)" extra={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>from the header notes</span>}>
+    <Section title={draft.switch ? '交换机组 / Network switch group' : 'Board types (MPN)'}
+      extra={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{draft.switch ? '每种芯片按片计价 · priced per piece' : 'from the header notes'}</span>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {draft.mpns.map((m, i) => (
-          <MpnCard key={m.key} m={m} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
+          <MpnCard key={m.key} m={m} isSwitch={!!draft.switch} readOnly={readOnly} mpnOptions={mpnOptions} isMobile={isMobile}
             onChoose={fn => onChoose(d => fn(d.mpns[i]))} onOverride={o => onOverride({ mpns: { [m.key]: o } })} />
         ))}
         {draft.mpns.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--ink-4)' }}>No board types were read from the header.</div>}
@@ -343,8 +344,8 @@ function BoardsSection({ draft, readOnly, mpnOptions, isMobile, onChoose, onOver
   );
 }
 
-function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
-  m: DraftMpn; readOnly: boolean; mpnOptions: MpnOption[]; isMobile: boolean;
+function MpnCard({ m, isSwitch, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
+  m: DraftMpn; isSwitch: boolean; readOnly: boolean; mpnOptions: MpnOption[]; isMobile: boolean;
   onChoose: (fn: (m: DraftMpn) => void) => void;
   onOverride: (o: NonNullable<ScanOverrides['mpns']>[string]) => void;
 }) {
@@ -364,7 +365,9 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
     <div style={{ border: `1px solid ${y('mpn') || y('board_qty') ? YELLOW_LINE : 'var(--hair)'}`, borderRadius: 4, padding: 14, opacity: m.skip ? 0.55 : 1 }}>
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) 96px', gap: 8, alignItems: 'end' }}>
         <label style={{ display: 'block', minWidth: 0 }}>
-          <span style={miniLabel}>{m.inferred
+          <span style={miniLabel}>{isSwitch
+            ? <>交换机组 · 每种芯片按片计价（不计板数）</>
+            : m.inferred
             ? <>纸上没写 · 从型号推断{m.mixed ? '（杂项板，不计板数）' : '（板数 = 这几行的数量）'}</>
             : <>Sheet: <b className="mono" style={{ color: 'var(--ink)' }}>{m.text || '—'}</b></>}
             {m.match === 'near' && ' · close match, check it'}{m.match === 'new' && ' · not found — new MPN'}{m.match === 'dup' && ' · written twice — name this board'}</span>
@@ -422,6 +425,12 @@ function MpnCard({ m, readOnly, mpnOptions, isMobile, onChoose, onOverride }: {
             Add <b className="mono">{c.part}</b>{c.brand ? ` (${c.brand})` : ''}{c.slot_group ? `, slot ${c.slot_group}` : ''} to MPN <b>{m.name || m.text}</b>
             {c.variable_qty && <span style={{ color: 'var(--ink-3)' }}> · 不计数量 (variable qty)</span>}
             {c.shared && <span style={{ color: '#a87a2b' }}> — affects all orders using this MPN</span>}
+            {isSwitch && c.chip_cost != null && <span style={{ color: 'var(--ink-3)' }}> · ${Number(c.chip_cost).toFixed(3)} / pc</span>}
+            {isSwitch && c.chip_cost == null && (
+              <span style={{ background: YELLOW, color: '#8a5a00', padding: '0 4px', borderRadius: 2, marginLeft: 4 }}>
+                没有单价 · {c.note || 'no price yet'}
+              </span>
+            )}
           </span>
         </label>
       ))}

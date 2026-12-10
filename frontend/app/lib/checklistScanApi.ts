@@ -23,6 +23,8 @@ export interface DraftChip {
   /** The MPN already exists, so the chip would change every order that uses it. */
   shared: boolean;
   note: string;
+  /** Switch-group chips: details copied from the same part elsewhere; null price bills $0. */
+  chip_type?: string; description?: string; chip_cost?: string | null;
 }
 
 export interface DraftMpn {
@@ -58,6 +60,8 @@ export interface DraftLine {
 }
 
 export interface ScanDraft {
+  /** A switch group's sheet: every chip per piece on NETWORK-SWITCH-MIXED. */
+  switch?: boolean;
   pallet_id: number | null;
   pallet_options: { id: number; label: string; barcode: string }[];
   errors: string[]; warnings: string[];

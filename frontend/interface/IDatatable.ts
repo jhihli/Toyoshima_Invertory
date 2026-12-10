@@ -25,6 +25,12 @@ export interface SO {
   total_pallet_weight: string;
   total_board_count: number;
   total_board_qty: number | null;
+  /** Network Switch pallets are one group, its 清單 on the first (SO.switch_group). */
+  switch_group: boolean;
+  /** The group's pallets in pallet order ([] when the flag is off or none is a switch). */
+  switch_pallet_ids: number[];
+  /** The pallet holding the group's 清單, or null. */
+  switch_anchor_id: number | null;
 }
 
 export interface SODetail extends SO {
