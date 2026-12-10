@@ -34,6 +34,7 @@ export default function SODetailPage() {
   const toast = useToast();
 
   const [so, setSo] = useState<SODetail | null>(null);
+  const [switchErr, setSwitchErr] = useState('');
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'pallets' | 'boards'>('pallets');
@@ -1097,6 +1098,7 @@ export default function SODetailPage() {
               <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>
                 <span className="num">{so.pallets.length}</span> record{so.pallets.length === 1 ? '' : 's'}
               </span>
+              <SwitchGroupToggle so={so} onChanged={loadSO} onError={setSwitchErr} />
               <Button size="sm" variant="primary" icon={<PlusIcon />} onClick={() => setAddPalletOpen(true)}>
                 Add pallet
               </Button>
@@ -1109,8 +1111,10 @@ export default function SODetailPage() {
         {tab === 'pallets' && (
           <ChecklistScans soId={soId} pallets={so.pallets} onApplied={loadSO} />
         )}
-        {tab === 'pallets' && (
-          <SwitchGroupBar so={so} onChanged={loadSO} />
+        {tab === 'pallets' && switchErr && (
+          <div style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--err)' }}>
+            Network switch merge 没有打开 / not turned on: {switchErr}
+          </div>
         )}
         {tab === 'pallets' && (
           <PalletsTab
@@ -1971,51 +1975,37 @@ function serverError(e: unknown, fallback: string): string {
  *  not saved yet; everywhere else the group comes from so.switch_pallet_ids. */
 const isSwitchPallet = (p: Pallet) => (p.material_type || '').toLowerCase().includes('switch');
 
-// ─── Switch group toggle (Pallets tab) ────────────────────────────
-/** SO.switch_group, switched right where its effect shows. Only on orders with a pallet whose
- *  material type contains "switch". A refusal from the server (lines already on several switch
- *  pallets) stays under the toggle instead of a toast that is easy to miss. */
-function SwitchGroupBar({ so, onChanged }: { so: SODetail; onChanged: () => void }) {
+// ─── Switch group toggle (Pallets tab row) ───────────────────────
+/** SO.switch_group, beside Add pallet. Only on orders with a pallet whose material type contains
+ *  "switch". A refusal (lines already on several switch pallets) goes to onError, shown as a red
+ *  line above the table instead of a toast that is easy to miss. */
+function SwitchGroupToggle({ so, onChanged, onError }: {
+  so: SODetail; onChanged: () => void; onError: (msg: string) => void;
+}) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
   const switchPallets = [...so.pallets].filter(isSwitchPallet).sort((a, b) => a.pallet_seq - b.pallet_seq);
   if (!switchPallets.length && !so.switch_group) return null;
   const plabel = (p: Pallet) => p.licence_number || `Pallet #${p.pallet_seq}`;
   const toggle = async (on: boolean) => {
-    setBusy(true); setErr('');
+    setBusy(true); onError('');
     try {
       await api.sos.update(so.id, { switch_group: on } as any);
-      toast(on ? 'Switch group on' : 'Switch group off');
+      toast(on ? 'Network switch merge on' : 'Network switch merge off');
       onChanged();
     } catch (e) {
-      setErr(serverError(e, 'Failed to update the switch group'));
+      onError(serverError(e, 'Failed to update the switch group'));
     } finally { setBusy(false); }
   };
+  const tip = 'Network Switch pallets are one group: one 清單 on the first of them, every chip priced per piece '
+    + 'on NETWORK-SWITCH-MIXED, no board count.'
+    + (switchPallets.length ? ` Switch pallets: ${switchPallets.map(plabel).join(', ')} (first holds the 清單).` : '');
   return (
-    <div style={{ margin: '0 0 10px', padding: '8px 12px', border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)', fontSize: 13 }}>
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: busy ? 'wait' : 'pointer' }}>
-        <input type="checkbox" checked={!!so.switch_group} disabled={busy}
-          onChange={e => toggle(e.target.checked)} style={{ marginTop: 3 }} />
-        <span>
-          <b>交换机合并清单 / Switch group</b>
-          <span style={{ color: 'var(--ink-3)' }}> — Network Switch pallets are one group: one 清單 on the first of them,
-            every chip priced per piece on NETWORK-SWITCH-MIXED, no board count.</span>
-          {!!switchPallets.length && (
-            <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--ink-3)' }}>
-              {switchPallets.length} switch pallet{switchPallets.length === 1 ? '' : 's'}: {switchPallets.map((p, i) => (
-                <span key={p.id} className="mono">{i ? ', ' : ''}{plabel(p)}{i === 0 ? ' (first — holds the 清單)' : ''}</span>
-              ))}
-            </span>
-          )}
-          {err && (
-            <span style={{ display: 'block', marginTop: 6, fontSize: 12, color: 'var(--err)' }}>
-              没有打开 / Not turned on: {err}
-            </span>
-          )}
-        </span>
-      </label>
-    </div>
+    <label title={tip} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-3)', cursor: busy ? 'wait' : 'pointer', whiteSpace: 'nowrap' }}>
+      <input type="checkbox" checked={!!so.switch_group} disabled={busy}
+        onChange={e => toggle(e.target.checked)} style={{ width: 12, height: 12, margin: 0 }} />
+      Network switch merge
+    </label>
   );
 }
 
