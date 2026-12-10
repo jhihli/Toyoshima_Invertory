@@ -77,6 +77,25 @@ class PalletSerializer(serializers.ModelSerializer):
         fields = ['id', 'so', 'pallet_seq', 'licence_number', 'gateload_number', 'location', 'photo', 'photo_url', 'photos', 'in_weight_gross', 'actual_weight', 'out_weight_gross', 'out_weight_net', 'material_type', 'qty', 'board_qty', 'board_qty_is_legacy', 'ng_qty', 'box_count', 'checklist_count', 'checklist_unfilled', 'checklist_status', 'scan_count', 'created_at']
         read_only_fields = ['created_at', 'photo_url', 'photos']
 
+    def validate(self, attrs):
+        """A switch group's 清單 stays on its first pallet: refuse an edit or a new pallet that
+        would move the group's first pallet away from the one holding its lines."""
+        so = self.instance.so if self.instance else attrs.get('so')
+        if so is not None and so.switch_group and ('material_type' in attrs or 'pallet_seq' in attrs):
+            would = []
+            for p in so.pallets.all():
+                if self.instance and p.pk == self.instance.pk:
+                    p.material_type = attrs.get('material_type', p.material_type)
+                    p.pallet_seq = attrs.get('pallet_seq', p.pallet_seq)
+                would.append(p)
+            if not self.instance:
+                would.append(Pallet(so=so, material_type=attrs.get('material_type', ''),
+                                    pallet_seq=attrs.get('pallet_seq') or 0))
+            problem = so.switch_group_problem(would)
+            if problem:
+                raise serializers.ValidationError({'error': problem})
+        return attrs
+
     def get_board_qty(self, obj):
         return obj.effective_board_qty
 
@@ -262,6 +281,9 @@ class SOSerializer(serializers.ModelSerializer):
     total_pallet_weight = serializers.SerializerMethodField(read_only=True)
     total_board_count = serializers.SerializerMethodField(read_only=True)
     total_board_qty = serializers.SerializerMethodField(read_only=True)
+    # The switch group (SO.switch_pallets / switch_anchor) — the frontend only reads these.
+    switch_pallet_ids = serializers.SerializerMethodField(read_only=True)
+    switch_anchor_id = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = SO
@@ -271,8 +293,23 @@ class SOSerializer(serializers.ModelSerializer):
             'inbound_date', 'outbound_date', 'tantalum_weight', 'tantalum_unit', 'note', 'created_at',
             'total_pallet_count', 'pallet_record_count', 'total_pallet_weight',
             'total_board_count', 'total_board_qty',
+            'switch_group', 'switch_pallet_ids', 'switch_anchor_id',
         ]
         read_only_fields = ['created_at']
+
+    def validate(self, attrs):
+        if self.instance and attrs.get('switch_group') and not self.instance.switch_group:
+            problem = self.instance.switch_group_problem(on=True)
+            if problem:
+                raise serializers.ValidationError({'error': problem})
+        return attrs
+
+    def get_switch_pallet_ids(self, obj):
+        return [p.id for p in obj.switch_pallets()]
+
+    def get_switch_anchor_id(self, obj):
+        a = obj.switch_anchor()
+        return a.id if a else None
 
     def get_vendor_name(self, obj):
         return obj.vendor.name if obj.vendor_id else None

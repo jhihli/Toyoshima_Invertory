@@ -385,6 +385,9 @@ def pallet_detail(request, so_pk, pk):
             serializer.save()
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    problem = pallet.so.switch_group_problem([p for p in pallet.so.pallets.all() if p.pk != pallet.pk])
+    if problem:
+        return Response({'error': problem}, status=status.HTTP_400_BAD_REQUEST)
     try:
         pallet.delete()
     except ProtectedError:

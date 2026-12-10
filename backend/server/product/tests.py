@@ -509,6 +509,7 @@ class MpnStatusTests(TestCase):
         self.client.force_authenticate(user=self.user)
 
     def test_list_filters_by_status(self):
+        MPN.objects.filter(name='NETWORK-SWITCH-MIXED').delete()   # seeded by migration 0061
         MPN.objects.create(name='CUR')
         MPN.objects.create(name='FIN', is_finished=True)
         # No param → everything (unchanged, backward compatible)
@@ -1577,3 +1578,85 @@ class SoOutboundTests(TestCase):
     def test_missing_so_404(self):
         resp = self.client.post('/product/sos/999999/outbound/', {}, format='json')
         self.assertEqual(resp.status_code, 404)
+
+
+class SwitchGroupModelTests(TestCase):
+    """SO.switch_group: the order's Network Switch pallets are one group, its 清單 on the first."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.client.force_authenticate(user=get_user_model().objects.create_user(username='u', password='p'))
+        self.so, ps = make_so_with_pallets(4)
+        for p, mt in zip(ps, ('PCB1', 'Network Switch', 'switch', 'NETWORK-SWITCH')):
+            p.material_type = mt
+            p.save()
+        self.p1, self.p2, self.p3, self.p4 = ps
+
+    def fill(self, pallet, n=1):
+        bc = pallet.compose_barcode()
+        Checklist.objects.create(pallet=pallet, barcode=f'{bc}-{n}', model='BCM56960B1KFSBG', qty=5)
+
+    def test_switch_pallets_by_material_type_and_anchor_is_lowest_seq(self):
+        self.assertEqual(self.so.switch_pallets(), [])
+        self.assertIsNone(self.so.switch_anchor())
+        self.so.switch_group = True
+        self.so.save()
+        self.assertEqual([p.pallet_seq for p in self.so.switch_pallets()], [2, 3, 4])
+        self.assertEqual(self.so.switch_anchor(), self.p2)
+        self.assertTrue(self.p3.is_switch)
+        self.assertFalse(self.p1.is_switch)
+
+    def test_flag_on_without_switch_pallets_has_no_anchor(self):
+        so, _ = make_so_with_pallets(2, so_number='S05-BOARDS')
+        so.switch_group = True
+        so.save()
+        self.assertEqual(so.switch_pallets(), [])
+        self.assertIsNone(so.switch_anchor())
+
+    def test_switch_mpn_exists_after_migration(self):
+        self.assertTrue(MPN.objects.filter(name='NETWORK-SWITCH-MIXED').exists())
+        self.assertEqual(MPN.switch_mpn().id, MPN.switch_mpn().id)
+
+    def test_turning_flag_on_refused_when_lines_on_two_switch_pallets(self):
+        self.fill(self.p2)
+        self.fill(self.p3)
+        resp = self.client.put(f'/product/sos/{self.so.id}/', {'switch_group': True}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('LP3', json.dumps(resp.json()))
+        self.so.refresh_from_db()
+        self.assertFalse(self.so.switch_group)
+
+    def test_turning_flag_on_allowed_when_lines_only_on_the_first(self):
+        self.fill(self.p2)
+        resp = self.client.put(f'/product/sos/{self.so.id}/', {'switch_group': True}, format='json')
+        self.assertEqual(resp.status_code, 200)
+        self.so.refresh_from_db()
+        self.assertTrue(self.so.switch_group)
+
+    def test_anchor_change_refused_while_anchor_holds_lines(self):
+        self.so.switch_group = True
+        self.so.save()
+        self.fill(self.p2)
+        url = lambda p: f'/product/sos/{self.so.id}/pallets/{p.id}/'
+        resp = self.client.put(url(self.p2), {'material_type': 'PCB1'}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.put(url(self.p1), {'material_type': 'Network Switch'}, format='json')
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.delete(url(self.p2))
+        self.assertEqual(resp.status_code, 400)
+        self.assertTrue(Pallet.objects.filter(pk=self.p2.pk).exists())
+        self.p1.refresh_from_db()
+        self.p2.refresh_from_db()
+        self.assertEqual((self.p1.material_type, self.p2.material_type), ('PCB1', 'Network Switch'))
+        # an ordinary edit of the anchor still saves
+        resp = self.client.put(url(self.p2), {'location': 'A1'}, format='json')
+        self.assertEqual(resp.status_code, 200)
+
+    def test_so_api_exposes_group(self):
+        self.so.switch_group = True
+        self.so.save()
+        data = self.client.get(f'/product/sos/{self.so.id}/').json()
+        self.assertTrue(data['switch_group'])
+        self.assertEqual(data['switch_pallet_ids'], [self.p2.id, self.p3.id, self.p4.id])
+        self.assertEqual(data['switch_anchor_id'], self.p2.id)

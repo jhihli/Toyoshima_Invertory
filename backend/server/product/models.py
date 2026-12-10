@@ -5,6 +5,10 @@ from django.db.models import Sum
 from django.utils import timezone
 
 
+# The catch-all board type of an order's switch group (SO.switch_group): every chip per piece.
+SWITCH_MPN_NAME = 'NETWORK-SWITCH-MIXED'
+
+
 class SoldStockError(Exception):
     """A change would undo chips already allocated to a bid (Checklist.check_sold_stock)."""
 
@@ -43,6 +47,9 @@ class SO(models.Model):
     tantalum_weight = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tantalum_unit = models.CharField(max_length=2, choices=TANTALUM_UNIT_CHOICES, default='lb')
     note = models.TextField(blank=True)
+    # Network Switch pallets are one group: one 清單 on the first of them (the anchor), every
+    # chip per piece on NETWORK-SWITCH-MIXED. Off for every order made before 2026-12-10.
+    switch_group = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -81,10 +88,52 @@ class SO(models.Model):
         """Same number as total_board_count — kept so existing API readers don't break."""
         return self.total_board_count
 
+    @staticmethod
+    def _switch_of(pallets):
+        return sorted((p for p in pallets if p.is_switch), key=lambda p: p.pallet_seq)
+
+    def switch_pallets(self):
+        """The switch group's pallets in pallet order; [] when the flag is off."""
+        return self._switch_of(self.pallets.all()) if self.switch_group else []
+
+    def switch_anchor(self):
+        """The pallet that holds the switch group's 清單 (its first switch pallet), or None."""
+        ps = self.switch_pallets()
+        return ps[0] if ps else None
+
+    def switch_group_problem(self, pallets=None, on=None):
+        """Why the switch group would be invalid with `pallets` (the would-be pallet list,
+        default the current one) and the flag `on` (default as stored), or None.
+        Every switch line sits on the anchor, and the anchor can't move while it holds lines."""
+        on = self.switch_group if on is None else on
+        if not on:
+            return None
+        current = list(self.pallets.all())
+        would = current if pallets is None else list(pallets)
+        group = self._switch_of(would)
+        anchor = group[0] if group else None
+        label = lambda p: p.licence_number or f'Pallet #{p.pallet_seq}'
+        for p in group[1:]:
+            if p.pk and _filled_lines(p).exists():
+                return (f'{label(p)} already has checklist lines. A switch group keeps its whole 清單 '
+                        f'on its first pallet ({label(anchor)}).')
+        if self.switch_group:
+            old = self._switch_of(current)
+            old = old[0] if old else None
+            if old is not None and _filled_lines(old).exists() and (anchor is None or anchor.pk != old.pk):
+                return (f"{label(old)} holds the switch group's 清單, so it must stay the group's first "
+                        f"Network Switch pallet.")
+        return None
+
     def save(self, *args, **kwargs):
         if not self.weight_rule and self.vendor_id:
             self.weight_rule = self.vendor.default_weight_rule
         super().save(*args, **kwargs)
+
+
+def _filled_lines(pallet):
+    """A pallet's checklist lines with anything written on them."""
+    return pallet.checklists.exclude(model='', qty=None, chip=None)
 
 
 class SOPhoto(models.Model):
@@ -127,6 +176,11 @@ class Pallet(models.Model):
 
     def __str__(self):
         return f"{self.so.so_number} - Pallet #{self.pallet_seq}"
+
+    @property
+    def is_switch(self):
+        """A Network Switch pallet (material type mentions 'switch', any case)."""
+        return 'switch' in (self.material_type or '').casefold()
 
     def compose_barcode(self):
         """The label printed on this pallet: {so}-{licence}-{gateload}, blank segments skipped.
@@ -461,6 +515,11 @@ class MPN(models.Model):
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def switch_mpn(cls):
+        """NETWORK-SWITCH-MIXED, the switch group's board type (created on first use)."""
+        return cls.objects.get_or_create(name=SWITCH_MPN_NAME)[0]
 
     def _slots(self, exclude=()):
         """Group chips into physical board slots (skipping chip ids in `exclude`).
