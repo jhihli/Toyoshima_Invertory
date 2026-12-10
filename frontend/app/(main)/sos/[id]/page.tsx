@@ -1603,7 +1603,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} onClick={e => e.stopPropagation()}>
                   <PalletScansButton soId={anchor.so} palletId={anchor.id} count={anchor.scan_count} label={ngLabel(anchor)} style={rowBtn} onApplied={onNgSaved} />
-                  <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={checklistTone(anchor).title}><BoxIcon size={17} /></button>
+                  <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={`The group's boxes & 清單 (on ${ngLabel(anchor)}) — ${checklistTone(anchor).title}`}><BoxIcon size={17} /></button>
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 5, fontSize: 11.5, color: 'var(--ink-3)', flexWrap: 'wrap' }}>
@@ -1739,10 +1739,9 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                       );
                     })()}
                   </td>
-                  <td style={{ ...tdS, fontSize: 12, fontWeight: 600 }}>
-                    {chevron} Network Switch · <span className="num">{members.length}</span> pallets
+                  <td style={{ ...tdS, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
+                    {chevron} <span className="num">{members.length}</span> Pallets
                     <ChecklistFlag status={anchor.checklist_status} onClick={() => onGoToChecklist(anchor.id)} />
-                    <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-4)' }}>清單 on <span className="mono">{ngLabel(anchor)}</span></div>
                   </td>
                   <td style={{ ...tdS, fontSize: 12 }} className="mono">{group.gateloads.length ? group.gateloads.join('–') : <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">{group.weight.toFixed(2)}</td>
@@ -1758,7 +1757,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                   <td style={{ ...tdS, textAlign: 'right' }} onClick={e => e.stopPropagation()}>
                     <div style={{ display: 'inline-flex', gap: 4 }}>
                       <PalletScansButton soId={anchor.so} palletId={anchor.id} count={anchor.scan_count} label={ngLabel(anchor)} style={rowBtn} onApplied={onNgSaved} />
-                      <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={checklistTone(anchor).title}><BoxIcon size={17} /></button>
+                      <button onClick={() => onGoToBoxes(anchor.id)} style={{ ...rowBtn, color: checklistTone(anchor).color }} title={`The group's boxes & 清單 (on ${ngLabel(anchor)}) — ${checklistTone(anchor).title}`}><BoxIcon size={17} /></button>
                     </div>
                   </td>
                 </tr>
