@@ -1985,7 +1985,6 @@ function SwitchGroupToggle({ so, onChanged, onError }: {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const switchPallets = [...so.pallets].filter(isSwitchPallet).sort((a, b) => a.pallet_seq - b.pallet_seq);
-  if (!switchPallets.length && !so.switch_group) return null;
   const plabel = (p: Pallet) => p.licence_number || `Pallet #${p.pallet_seq}`;
   const toggle = async (on: boolean) => {
     setBusy(true); onError('');
@@ -1999,11 +1998,12 @@ function SwitchGroupToggle({ so, onChanged, onError }: {
   };
   const tip = 'Network Switch pallets are one group: one 清單 on the first of them, every chip priced per piece '
     + 'on NETWORK-SWITCH-MIXED, no board count.'
-    + (switchPallets.length ? ` Switch pallets: ${switchPallets.map(plabel).join(', ')} (first holds the 清單).` : '');
+    + (switchPallets.length ? ` Switch pallets: ${switchPallets.map(plabel).join(', ')} (first holds the 清單).`
+      : ' A pallet joins the group when its Material type contains "switch" (e.g. Network Switch).');
   return (
-    <label title={tip} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--ink-3)', cursor: busy ? 'wait' : 'pointer', whiteSpace: 'nowrap' }}>
+    <label title={tip} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', cursor: busy ? 'wait' : 'pointer', whiteSpace: 'nowrap' }}>
       <input type="checkbox" checked={!!so.switch_group} disabled={busy}
-        onChange={e => toggle(e.target.checked)} style={{ width: 12, height: 12, margin: 0 }} />
+        onChange={e => toggle(e.target.checked)} style={{ width: 15, height: 15, margin: 0 }} />
       Network switch merge
     </label>
   );
