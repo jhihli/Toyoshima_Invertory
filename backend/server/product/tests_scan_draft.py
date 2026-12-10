@@ -571,3 +571,131 @@ class LearningTests(Cl2Fixture):
         self.assertEqual(ChecklistCorrection.lookup('chip_model', 'S2KM8'), 'SLKM8')
         # accepted near-match MPN names are remembered too
         self.assertEqual(ChecklistCorrection.lookup('mpn_name', 'BG00GH0'), 'B600GH0')
+
+
+def _sline(i, part, qty):
+    return {'index': i, 'column': 'left', 'brand_text': '', 'model_text': part, 'model_confidence': 'high',
+            'qty': qty, 'qty_confidence': 'high', 'model_candidates': []}
+
+
+class SwitchGroupDraftTests(TestCase):
+    """SO.switch_group on: a switch sheet's chips all go to NETWORK-SWITCH-MIXED, per piece, on
+    the group's first pallet (the anchor); the header is ignored."""
+
+    def setUp(self):
+        vendor = Vendor.objects.create(name='MSFT')
+        self.so = SO.objects.create(so_number='S07-000100', vendor=vendor, inbound_date=date(2026, 12, 10),
+                                    switch_group=True)
+        mk = lambda seq, lic, mt: Pallet.objects.create(so=self.so, pallet_seq=seq, licence_number=lic,
+                                                        gateload_number=str(seq), qty=1, material_type=mt,
+                                                        in_weight_gross=Decimal('800'))
+        self.board = mk(1, '07LP00000001', 'PCB1')
+        self.anchor = mk(2, '07LP00000002', 'Network Switch')
+        self.sw3 = mk(3, '07LP00000003', 'Network Switch')
+        bcm = ChipBrand.objects.create(name='Broadcom')
+        dcs = MPN.objects.create(name='DCS-7060CX-32S')
+        Chip.objects.create(mpn=dcs, chip_mpn='BCM56960B1KFSBG', brand=bcm, chip_type='Switch ASIC',
+                            item_group='Controller', description='Broadcom StrataXGS Tomahawk',
+                            chip_cost=Decimal('0.1'))
+        Chip.objects.create(mpn=dcs, chip_mpn='RAM-8G-PC3', variable_qty=True, chip_cost=Decimal('2.8'),
+                            description='8GB DDR3 (PC3) RAM Memory Module')
+        mixed = MPN.objects.create(name='DEVICE-MIXED')
+        Chip.objects.create(mpn=mixed, chip_mpn='NQ356', variable_qty=True)
+        self.lines = [_sline(1, 'BCM56960B1KFSBG', 330), _sline(2, 'RAM-8G-PC3', 29), _sline(3, 'NQ356', 5),
+                      _sline(4, 'NEWPART1', 7)]
+
+    def scan(self, pallet, lines=None, header=None):
+        t = {'label': {'so_number': self.so.so_number,
+                       'pallet_barcode': f'{pallet.licence_number}-{pallet.gateload_number}',
+                       'weight_text': '800 LB', 'confidence': 'high'},
+             'header_groups': header or [], 'lines': copy.deepcopy(lines or self.lines), 'notes': ''}
+        return ChecklistScan.objects.create(so=self.so, image='checklist_scans/sw.jpg', status='ready',
+                                            transcription=t)
+
+    def test_switch_sheet_all_parts_on_network_switch_mixed_per_piece(self):
+        d = build_draft(self.scan(self.anchor))
+        self.assertIs(d['switch'], True)
+        self.assertEqual(d['pallet_id'], self.anchor.id)
+        self.assertEqual([m['name'] for m in d['mpns']], ['NETWORK-SWITCH-MIXED'])
+        new = [c for c in d['mpns'][0]['chips'] if not c['exists']]
+        self.assertEqual({c['part'] for c in new}, {'BCM56960B1KFSBG', 'RAM-8G-PC3', 'NQ356', 'NEWPART1'})
+        self.assertTrue(all(c['apply'] and c['variable_qty'] for c in new))
+        self.assertEqual(d['errors'], [])
+        self.assertFalse(any('No board types' in w for w in d['warnings']))
+
+    def test_header_written_on_a_switch_sheet_is_ignored(self):
+        header = [{'mpn_text': 'DCS-7060CX-32S', 'mpn_confidence': 'high', 'board_qty': 33,
+                   'board_qty_confidence': 'high', 'items': [{'text': 'BCM56960B1KFSBG', 'confidence': 'high'}]}]
+        d = build_draft(self.scan(self.anchor, header=header))
+        self.assertEqual([(m['name'], m['board_qty']) for m in d['mpns']], [('NETWORK-SWITCH-MIXED', None)])
+
+    def test_new_switch_chip_copies_details_but_only_a_per_piece_price(self):
+        d = build_draft(self.scan(self.anchor))
+        by = {c['part']: c for c in d['mpns'][0]['chips']}
+        bcm = by['BCM56960B1KFSBG']
+        self.assertEqual((bcm['brand'], bcm['chip_type'], bcm['item_group'], bcm['description']),
+                         ('Broadcom', 'Switch ASIC', 'Controller', 'Broadcom StrataXGS Tomahawk'))
+        self.assertIsNone(bcm['chip_cost'])
+        self.assertIn('no price', bcm['note'])
+        ram = by['RAM-8G-PC3']
+        self.assertEqual(Decimal(ram['chip_cost']), Decimal('2.8'))
+        self.assertNotIn('no price', ram['note'])
+
+    def test_switch_sheet_with_another_switch_pallets_label_goes_to_the_anchor(self):
+        d = build_draft(self.scan(self.sw3))
+        self.assertEqual(d['pallet_id'], self.anchor.id)
+        self.assertIs(d['switch'], True)
+        self.assertTrue(any('07LP00000002' in w for w in d['warnings']))
+
+    def test_board_pallet_sheet_on_a_switch_order_is_unchanged(self):
+        header = [{'mpn_text': 'DCS-7060CX-32S', 'mpn_confidence': 'high', 'board_qty': 33,
+                   'board_qty_confidence': 'high', 'items': [{'text': 'BCM56960B1KFSBG', 'confidence': 'high'}]}]
+        d = build_draft(self.scan(self.board, lines=[_sline(1, 'BCM56960B1KFSBG', 33)], header=header))
+        self.assertIs(d['switch'], False)
+        self.assertEqual(d['pallet_id'], self.board.id)
+        self.assertEqual([(m['name'], m['board_qty']) for m in d['mpns']], [('DCS-7060CX-32S', 33)])
+
+    def test_apply_switch_draft(self):
+        d = build_draft(self.scan(self.anchor))
+        apply_draft(self.anchor, d)
+        self.assertEqual(list(self.anchor.pallet_mpns.values_list('mpn__name', 'board_qty')),
+                         [('NETWORK-SWITCH-MIXED', None)])
+        new = Chip.objects.filter(mpn__name='NETWORK-SWITCH-MIXED')
+        self.assertEqual(new.count(), 4)
+        self.assertTrue(all(c.variable_qty for c in new))
+        bcm = new.get(chip_mpn='BCM56960B1KFSBG')
+        self.assertEqual((bcm.chip_type, bcm.description, bcm.chip_cost),
+                         ('Switch ASIC', 'Broadcom StrataXGS Tomahawk', None))
+        self.assertEqual(new.get(chip_mpn='RAM-8G-PC3').chip_cost, Decimal('2.8'))
+        self.assertEqual(self.anchor.checklists.exclude(model='').filter(chip=None).count(), 0)
+        self.assertEqual(self.anchor.checklists.count(), 4)
+        check = self.anchor.checklist_check()
+        self.assertEqual((check['status'], check['slots']), ('ok', []))
+        self.assertEqual((self.sw3.checklists.count(), self.sw3.pallet_mpns.count()), (0, 0))
+
+    def test_second_page_continues_after_the_first(self):
+        apply_draft(self.anchor, build_draft(self.scan(self.anchor)))
+        before = {r.barcode: scan_draft._state(r) for r in self.anchor.checklists.all()}
+        page2 = [_sline(5, 'BCM56960B1KFSBG', 20), _sline(6, 'NEWPART2', 3), _sline(7, 'NQ356', 1)]
+        d = build_draft(self.scan(self.anchor, lines=page2))
+        self.assertEqual(d['errors'], [])
+        apply_draft(self.anchor, d)
+        bc = self.anchor.compose_barcode()
+        rows = {r.barcode: r for r in self.anchor.checklists.all()}
+        self.assertEqual(set(rows), {f'{bc}-{i}' for i in range(1, 8)})
+        self.assertEqual({b: scan_draft._state(rows[b]) for b in before}, before)
+        self.assertEqual((rows[f'{bc}-6'].model, rows[f'{bc}-6'].qty), ('NEWPART2', 3))
+
+    def test_flag_off_switch_material_pallet_uses_the_board_flow(self):
+        self.so.switch_group = False
+        self.so.save()
+        d = build_draft(self.scan(self.anchor))
+        self.assertIs(d['switch'], False)
+        self.assertNotIn('NETWORK-SWITCH-MIXED', [m['name'] for m in d['mpns']])
+
+    def test_mixed_parts_on_a_board_pallet_never_go_to_the_switch_board(self):
+        """Once NETWORK-SWITCH-MIXED holds chips it is all per-piece too; a board pallet's
+        unnamed parts still go to DEVICE-MIXED, never to the switch group's board type."""
+        apply_draft(self.anchor, build_draft(self.scan(self.anchor)))
+        d = build_draft(self.scan(self.board, lines=[_sline(1, 'NEWPART1', 4), _sline(2, 'NQ356', 2)]))
+        self.assertEqual([m['name'] for m in d['mpns']], ['DEVICE-MIXED'])

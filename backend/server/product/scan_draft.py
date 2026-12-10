@@ -38,6 +38,7 @@ from django.db.models import ProtectedError
 
 from .models import (
     Pallet, MPN, Chip, ChipBrand, PalletMPN, Checklist, PalletChipNG, ChecklistCorrection, SoldStockError,
+    SWITCH_MPN_NAME,
 )
 from .scan_match import (
     norm, fuzzy_key, mpn_key, same_part, similarity, capacity_class, decode_capacity, parse_weight,
@@ -71,7 +72,16 @@ class Catalog:
             if not k:
                 continue
             e = self.parts.setdefault(k, {'part': name, 'brand': '', 'slot_group': '', 'capacity': None,
-                                          'item_group': ''})
+                                          'item_group': '', 'chip_type': '', 'description': '',
+                                          'piece_cost': None})
+            if c.chip_type and not e['chip_type']:
+                e['chip_type'] = c.chip_type
+            if c.description and not e['description']:
+                e['description'] = c.description
+            # Only a per-piece chip's price is a piece price (a per-board chip's chip_cost is
+            # its share of the board's cut fee).
+            if c.variable_qty and c.chip_cost is not None and e['piece_cost'] is None:
+                e['piece_cost'] = c.chip_cost
             if c.brand_id and not e['brand']:
                 e['brand'] = c.brand.name
             g = (c.slot_group or '').strip()
@@ -273,6 +283,12 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
             label['pallet_near'] = True
             warnings.append(f"The label was read as '{label['pallet_barcode']}'; picked the pallet "
                             f"{pallet.compose_barcode()} (one character different). Check it is the right pallet.")
+    anchor = so.switch_anchor()
+    if pallet is not None and anchor is not None and pallet.is_switch and pallet.pk != anchor.pk:
+        pallet = anchor
+        warnings.append(f"Switch sheets go on {_pallet_label(anchor)} (the switch group's first pallet); "
+                        f"moved there.")
+    switch = pallet is not None and anchor is not None and pallet.pk == anchor.pk
     if pallet is None:
         errors.append(f"No pallet of {so.so_number} matches the label '{label['pallet_barcode']}'. "
                       f"Pick the pallet.")
@@ -308,32 +324,36 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
     current_on_pallet = {}
     if pallet is not None:
         current_on_pallet = {r.mpn_id: r for r in pallet.pallet_mpns.select_related('mpn')}
+    if switch:
+        # A switch sheet: no board notes (the header is left blank, anything read there is
+        # ignored); every part is a per-piece chip of NETWORK-SWITCH-MIXED.
+        groups_in = []
+        parts = list(dict.fromkeys(l['part'] for l in lines if l['part']))
+        g = {'mpn_id': MPN.switch_mpn().id, 'mpn_text': SWITCH_MPN_NAME, 'mpn_confidence': 'high',
+             'mixed': True, 'board_qty': None, 'board_qty_confidence': 'high',
+             'items': [{'text': p, 'confidence': 'high'} for p in parts]}
+        m = _mixed_group(g, ov, prev_mpns, lines, cat, current_on_pallet, referenced)
+        for c in m['chips']:
+            if not c['exists']:
+                e = cat.find(c['part']) or {}
+                c['chip_type'] = e.get('chip_type', '')
+                c['description'] = e.get('description', '')
+                c['chip_cost'] = str(e['piece_cost']) if e.get('piece_cost') is not None else None
+                if c['chip_cost'] is None:
+                    c['note'] = 'no price yet — bills $0 until one is set'
+        mpns.append(m)
     for gi, g in enumerate(groups_in):
         key = f'g{gi + 1}'
         mpns.append(_resolve_group(key, g, ov['mpns'].get(key) or {}, prev_mpns.get(key),
                                    lines, cat, current_on_pallet, referenced,
                                    taken={m['mpn_id'] for m in mpns if m['mpn_id']}))
-    if not groups_in:
+    if not groups_in and not switch:
         # No board types written (a pallet of mixed parts): take them from the parts.
         inferred = _infer_groups(lines, current_on_pallet)
         if _fill_from_boards(lines, inferred, cat, ov['capacity']):
             inferred = _infer_groups(lines, current_on_pallet)
         for g in inferred:
-            key = f"m{g['mpn_id']}"
-            prev_m = prev_mpns.get(key) or {}
-            m = _resolve_group(key, g, ov['mpns'].get(key) or {}, prev_m, lines, cat, current_on_pallet,
-                               referenced)
-            m['inferred'], m['mixed'] = True, g['mixed']
-            if g['mixed']:
-                # The catch-all board: its chips have no per-board count. New parts go in
-                # ticked (that is what this board is for), as modules like the rest.
-                was = {fuzzy_key(c['part']): c.get('apply') for c in prev_m.get('chips', [])}
-                for c in m['chips']:
-                    if not c['exists']:
-                        c['variable_qty'] = True
-                        c['apply'] = True if was.get(fuzzy_key(c['part'])) is None else bool(was[fuzzy_key(c['part'])])
-                m['yellow'] = [y for y in m['yellow'] if y != 'board_qty']
-            mpns.append(m)
+            mpns.append(_mixed_group(g, ov, prev_mpns, lines, cat, current_on_pallet, referenced))
         if inferred:
             warnings.append('No board types are written on this sheet; taken from the parts: '
                             + ', '.join(f"{g['mpn_text']} ({', '.join(i['text'] for i in g['items'])})"
@@ -384,12 +404,31 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         'mpns': mpns, 'missing_pallet_mpns': missing, 'lines': lines,
         'delete_rows': delete_rows, 'extra_rows': extra_rows,
         'capacity_classes': header_classes, 'overrides': ov,
-        'notes': t.get('notes', ''),
+        'notes': t.get('notes', ''), 'switch': switch,
     }
     draft['initial'] = prev.get('initial') or _initial_snapshot(draft)
     draft['check'] = preview_check(pallet, draft) if pallet is not None else {'status': 'none', 'slots': [],
                                                                               'modules': [], 'unmatched': []}
     return draft
+
+
+def _mixed_group(g, ov, prev_mpns, lines, cat, current_on_pallet, referenced):
+    """A board type taken from the parts (`_infer_groups`, or a switch sheet's
+    NETWORK-SWITCH-MIXED), resolved like a header group."""
+    key = f"m{g['mpn_id']}"
+    prev_m = prev_mpns.get(key) or {}
+    m = _resolve_group(key, g, ov['mpns'].get(key) or {}, prev_m, lines, cat, current_on_pallet, referenced)
+    m['inferred'], m['mixed'] = True, g['mixed']
+    if g['mixed']:
+        # The catch-all board: its chips have no per-board count. New parts go in
+        # ticked (that is what this board is for), as modules like the rest.
+        was = {fuzzy_key(c['part']): c.get('apply') for c in prev_m.get('chips', [])}
+        for c in m['chips']:
+            if not c['exists']:
+                c['variable_qty'] = True
+                c['apply'] = True if was.get(fuzzy_key(c['part'])) is None else bool(was[fuzzy_key(c['part'])])
+        m['yellow'] = [y for y in m['yellow'] if y != 'board_qty']
+    return m
 
 
 def _resolve_line(raw, lo, cat, cap_overrides, sheet_parts=()):
@@ -711,7 +750,8 @@ def _infer_groups(lines, current_on_pallet):
     parts = [l for l in lines if l['part']]
     if not parts:
         return []
-    chips = Chip.objects.exclude(mpn=None)
+    # The switch group's board type is only ever chosen for a switch sheet (build_draft).
+    chips = Chip.objects.exclude(mpn=None).exclude(mpn__name=SWITCH_MPN_NAME)
     if current_on_pallet:
         chips = chips.filter(mpn_id__in=list(current_on_pallet))
     holders, mpn_chips, names, memory, slots = {}, {}, {}, set(), {}
@@ -988,7 +1028,10 @@ def apply_draft(pallet, draft):
                 ig = c.get('item_group') if c.get('item_group') in _ITEM_GROUPS else ''
                 have.append(Chip.objects.create(mpn=mpn, chip_mpn=part[:100], brand=brand_obj(c.get('brand')),
                                                 slot_group=(c.get('slot_group') or '')[:50], item_group=ig, qty=1,
-                                                variable_qty=bool(c.get('variable_qty'))))
+                                                variable_qty=bool(c.get('variable_qty')),
+                                                chip_type=(c.get('chip_type') or '')[:100],
+                                                description=c.get('description') or '',
+                                                chip_cost=c.get('chip_cost') or None))
                 res['chips_created'] += 1
                 journal.append({'t': 'chip', 'id': have[-1].id})
             qty = _as_qty(m.get('board_qty'))
