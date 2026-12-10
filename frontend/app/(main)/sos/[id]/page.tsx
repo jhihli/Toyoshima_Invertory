@@ -1110,6 +1110,9 @@ export default function SODetailPage() {
           <ChecklistScans soId={soId} pallets={so.pallets} onApplied={loadSO} />
         )}
         {tab === 'pallets' && (
+          <SwitchGroupBar so={so} onChanged={loadSO} />
+        )}
+        {tab === 'pallets' && (
           <PalletsTab
             pallets={so.pallets}
             switchIds={so.switch_pallet_ids ?? []}
@@ -1968,6 +1971,54 @@ function serverError(e: unknown, fallback: string): string {
  *  not saved yet; everywhere else the group comes from so.switch_pallet_ids. */
 const isSwitchPallet = (p: Pallet) => (p.material_type || '').toLowerCase().includes('switch');
 
+// ─── Switch group toggle (Pallets tab) ────────────────────────────
+/** SO.switch_group, switched right where its effect shows. Only on orders with a pallet whose
+ *  material type contains "switch". A refusal from the server (lines already on several switch
+ *  pallets) stays under the toggle instead of a toast that is easy to miss. */
+function SwitchGroupBar({ so, onChanged }: { so: SODetail; onChanged: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const switchPallets = [...so.pallets].filter(isSwitchPallet).sort((a, b) => a.pallet_seq - b.pallet_seq);
+  if (!switchPallets.length && !so.switch_group) return null;
+  const plabel = (p: Pallet) => p.licence_number || `Pallet #${p.pallet_seq}`;
+  const toggle = async (on: boolean) => {
+    setBusy(true); setErr('');
+    try {
+      await api.sos.update(so.id, { switch_group: on } as any);
+      toast(on ? 'Switch group on' : 'Switch group off');
+      onChanged();
+    } catch (e) {
+      setErr(serverError(e, 'Failed to update the switch group'));
+    } finally { setBusy(false); }
+  };
+  return (
+    <div style={{ margin: '0 0 10px', padding: '8px 12px', border: '1px solid var(--hair)', borderRadius: 4, background: 'var(--surface)', fontSize: 13 }}>
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: busy ? 'wait' : 'pointer' }}>
+        <input type="checkbox" checked={!!so.switch_group} disabled={busy}
+          onChange={e => toggle(e.target.checked)} style={{ marginTop: 3 }} />
+        <span>
+          <b>交换机合并清单 / Switch group</b>
+          <span style={{ color: 'var(--ink-3)' }}> — Network Switch pallets are one group: one 清單 on the first of them,
+            every chip priced per piece on NETWORK-SWITCH-MIXED, no board count.</span>
+          {!!switchPallets.length && (
+            <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--ink-3)' }}>
+              {switchPallets.length} switch pallet{switchPallets.length === 1 ? '' : 's'}: {switchPallets.map((p, i) => (
+                <span key={p.id} className="mono">{i ? ', ' : ''}{plabel(p)}{i === 0 ? ' (first — holds the 清單)' : ''}</span>
+              ))}
+            </span>
+          )}
+          {err && (
+            <span style={{ display: 'block', marginTop: 6, fontSize: 12, color: 'var(--err)' }}>
+              没有打开 / Not turned on: {err}
+            </span>
+          )}
+        </span>
+      </label>
+    </div>
+  );
+}
+
 // ─── Edit SO Modal ────────────────────────────────────────────────
 function EditSOModal({ open, so, vendors, onClose, onSave }: {
   open: boolean; so: SODetail; vendors: Vendor[];
@@ -1980,12 +2031,8 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
   const [note, setNote] = useState(so.note);
   const [tantalumWeight, setTantalumWeight] = useState(so.tantalum_weight ? String(parseFloat(so.tantalum_weight)) : '');
   const [tantalumUnit, setTantalumUnit] = useState<string>(so.tantalum_unit || 'lb');
-  const [switchGroup, setSwitchGroup] = useState(!!so.switch_group);
-  const switchPallets = [...so.pallets].filter(isSwitchPallet).sort((a, b) => a.pallet_seq - b.pallet_seq);
-  const plabel = (p: Pallet) => p.licence_number || `Pallet #${p.pallet_seq}`;
   useEffect(() => {
     if (open) {
-      setSwitchGroup(!!so.switch_group);
       setSoNumber(so.so_number); setVendorId(String(so.vendor));
       setInboundDate(so.inbound_date); setOutboundDate(so.outbound_date ?? '');
       setNote(so.note);
@@ -1997,7 +2044,7 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
     <Modal open={open} onClose={onClose} title={`Edit ${so.so_number}`} width={560}
       footer={<>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => onSave({ so_number: soNumber, vendor: +vendorId, inbound_date: inboundDate, outbound_date: outboundDate || null, tantalum_weight: tantalumWeight.trim() || null, tantalum_unit: tantalumUnit, note, switch_group: switchGroup } as any)}>Save</Button>
+        <Button variant="primary" onClick={() => onSave({ so_number: soNumber, vendor: +vendorId, inbound_date: inboundDate, outbound_date: outboundDate || null, tantalum_weight: tantalumWeight.trim() || null, tantalum_unit: tantalumUnit, note } as any)}>Save</Button>
       </>}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
         <Field label="SO Number"><Input value={soNumber} onChange={setSoNumber} /></Field>
@@ -2012,24 +2059,6 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
             <Input value={tantalumWeight} onChange={setTantalumWeight} type="number" placeholder="Total for the SO" />
             <Select value={tantalumUnit} onChange={setTantalumUnit} options={[{ value: 'lb', label: 'lb' }, { value: 'g', label: 'g' }]} />
           </div>
-        </Field>
-        <Field label="交换机合并清单 / Switch group" span={2}>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-            <input type="checkbox" checked={switchGroup} onChange={e => setSwitchGroup(e.target.checked)} style={{ marginTop: 3 }} />
-            <span>
-              Network Switch pallets are one group: one 清單 on the first of them, every chip priced per
-              piece on NETWORK-SWITCH-MIXED, no board count.
-              {switchGroup && (
-                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--ink-3)' }}>
-                  {switchPallets.length
-                    ? <>Group: {switchPallets.map((p, i) => (
-                        <span key={p.id} className="mono">{i ? ', ' : ''}{plabel(p)}{i === 0 ? ' (first — holds the 清單)' : ''}</span>
-                      ))}</>
-                    : <span style={{ color: 'var(--ink-4)' }}>No pallet&apos;s material type contains &quot;switch&quot;.</span>}
-                </span>
-              )}
-            </span>
-          </label>
         </Field>
         <Field label="Note" span={2}>
           <textarea value={note} onChange={e => setNote(e.target.value)} rows={3}
