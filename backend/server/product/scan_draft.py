@@ -293,7 +293,7 @@ def build_draft(scan, pallet=None, overrides=None, previous=None):
         errors.append(f"No pallet of {so.so_number} matches the label '{label['pallet_barcode']}'. "
                       f"Pick the pallet.")
     else:
-        label['stored_weight'] = float(pallet.in_weight_gross or 0)
+        label['stored_weight'] = float(pallet.actual_weight or pallet.in_weight_gross or 0)
         if label['weight'] is not None and abs(label['weight'] - label['stored_weight']) > WEIGHT_TOLERANCE:
             label['weight_mismatch'] = True
             warnings.append(f"Label weight {label['weight_text']} differs from the stored "

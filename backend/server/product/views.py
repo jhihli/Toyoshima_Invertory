@@ -1032,7 +1032,9 @@ def _lot_inbound(data):
         pallet = Pallet.objects.create(
             so=so,
             pallet_seq=(last_seq or 0) + 1,
-            in_weight_gross=pallet_weight or 0,
+            # The scanner's weight is our own scale's reading (ACTUAL WT); IN WT GROSS is
+            # MSFT's paperwork weight, typed in later on the order page.
+            actual_weight=pallet_weight or None,
             qty=pallet_qty or 1,
             licence_number=data.get('licence_number', ''),
             gateload_number=data.get('gateload_number', ''),

@@ -74,8 +74,11 @@ class SO(models.Model):
 
     @property
     def total_pallet_weight(self):
-        result = self.pallets.aggregate(total=Sum('in_weight_gross'))['total']
-        return result or 0
+        # Gross (MSFT paperwork) per pallet; our own scale's weight until gross is filled in.
+        total = 0
+        for gross, actual in self.pallets.values_list('in_weight_gross', 'actual_weight'):
+            total += gross if gross else (actual or 0)
+        return total
 
     @property
     def total_board_count(self):

@@ -159,3 +159,26 @@ class LotInboundConcurrencyTests(ScannerTestCase):
             self.assertEqual(
                 list(Pallet.objects.filter(so__so_number=f'SO77710{i}')
                      .values_list('pallet_seq', flat=True)), [1])
+
+
+@override_settings(SCANNER_API_KEY='test-key')
+class LotInboundWeightTests(ScannerTestCase):
+    """收货时扫描机输入的是我们自己磅秤称的重量 → ACTUAL WT；IN WT GROSS 照 MSFT 单据另填。"""
+
+    def test_scanner_weight_goes_to_actual_weight(self):
+        r = Client().post('/product/scanner/', data=json.dumps({
+            'action': 'lot_inbound', 'so_number': 'SO777010', 'vendor': 'TestVendor',
+            'date': '2026-12-17', 'licence_number': 'lic1', 'gateload_number': '1',
+            'pallet_weight': '647', 'pallet_qty': '1',
+        }), content_type='application/json', HTTP_X_API_KEY='test-key')
+        self.assertEqual(r.status_code, 200)
+        p = Pallet.objects.get(so__so_number='SO777010')
+        self.assertEqual(p.actual_weight, 647)
+        self.assertEqual(p.in_weight_gross, 0)
+
+    def test_total_weight_falls_back_to_actual_until_gross_is_filled(self):
+        p1 = make_pallet(so_number='SO777011')
+        p1.actual_weight = 600
+        p1.save()
+        Pallet.objects.create(so=p1.so, pallet_seq=2, qty=1, in_weight_gross=700, actual_weight=690)
+        self.assertEqual(p1.so.total_pallet_weight, 1300)

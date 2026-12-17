@@ -1567,7 +1567,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                     );
                   })()}
                   <Badge tone="warn" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                    {parseFloat(p.in_weight_gross).toFixed(2)} lb
+                    {parseFloat(p.in_weight_gross) > 0 ? `${parseFloat(p.in_weight_gross).toFixed(2)} lb` : 'No gross wt'}
                   </Badge>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1690,7 +1690,7 @@ function PalletsTab({ pallets, switchIds, anchorId, effectiveRule, ruleIsOverrid
                     <ChecklistFlag status={p.checklist_status} onClick={() => onGoToChecklist(p.id)} />
                   </td>
                   <td style={{ ...tdS, fontSize: 12 }} className="mono">{p.gateload_number || <span style={{ color: 'var(--ink-5)' }}>—</span>}</td>
-                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{parseFloat(p.in_weight_gross).toFixed(2)}</td>
+                  <td style={{ ...tdS, textAlign: 'right' }} className="num">{parseFloat(p.in_weight_gross) > 0 ? parseFloat(p.in_weight_gross).toFixed(2) : <span style={{ color: 'var(--ink-5)' }} title="Fill in from MSFT's paperwork (Edit)">—</span>}</td>
                   <td style={{ ...tdS, textAlign: 'right' }} className="num">
                     {p.actual_weight ? parseFloat(p.actual_weight).toFixed(2) : <span style={{ color: 'var(--ink-5)' }}>—</span>}
                   </td>
