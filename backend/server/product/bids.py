@@ -102,8 +102,11 @@ def summary(parts=None):
         by_so = OrderedDict()
         for c in cs:
             s = by_so.setdefault(c['so_id'], {'so_id': c['so_id'], 'so_number': c['so_number'],
-                                              'harvested': 0, 'available': 0, 'containers': 0})
+                                              'harvested': 0, 'reserved': 0, 'shipped': 0,
+                                              'available': 0, 'containers': 0})
             s['harvested'] += c['qty']
+            s['reserved'] += c['sold'] - c['shipped']
+            s['shipped'] += c['shipped']
             s['available'] += c['available']
             s['containers'] += 1
         harvested = sum(c['qty'] for c in cs)

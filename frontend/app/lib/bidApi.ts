@@ -138,7 +138,8 @@ export interface StockPart {
   key: string; part: string; manufacturer: string; item_group: string;
   description: string; chip_type: string;
   harvested: number; reserved: number; shipped: number; available: number; containers: number;
-  sos: { so_id: number; so_number: string; harvested: number; available: number; containers: number }[];
+  sos: { so_id: number; so_number: string; harvested: number; reserved: number; shipped: number;
+         available: number; containers: number }[];
 }
 
 async function send<T>(method: string, path: string, body: FormData | object): Promise<T> {

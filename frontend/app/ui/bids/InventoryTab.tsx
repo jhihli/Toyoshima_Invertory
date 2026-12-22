@@ -6,6 +6,8 @@ import { exportRemainingStock, exportStockLedger } from '@/app/lib/bidExcel';
 import { useIsMobile } from '@/app/ui/hooks/useIsMobile';
 import { ChevronIcon, DownloadIcon, SearchIcon, Stat, fmt, panel } from './parts';
 
+type Row = StockPart & { soIds: Set<number> | null };   // soIds: only these orders (SO filter)
+
 /** Harvested chip stock per part: harvested / reserved / shipped / still for sale. */
 export default function InventoryTab() {
   const toastFn = useToast();
@@ -34,19 +36,36 @@ export default function InventoryTab() {
     }
   };
 
+  // The filter matches a part, a manufacturer or an SO number. A row found only through its
+  // SOs shows just those orders' numbers (and containers), so "S05-000617" reads as that order's stock.
   const shown = useMemo(() => {
     const k = q.trim().toUpperCase();
-    return (parts || []).filter(p => (!k || p.part.toUpperCase().includes(k) || p.manufacturer.toUpperCase().includes(k))
-      && (!onlyLeft || p.available > 0));
+    const rows: Row[] = [];
+    for (const p of parts || []) {
+      let r: Row | null = null;
+      if (!k || p.part.toUpperCase().includes(k) || p.manufacturer.toUpperCase().includes(k)) r = { ...p, soIds: null };
+      else {
+        const sos = p.sos.filter(s => s.so_number.toUpperCase().includes(k));
+        if (sos.length) {
+          const sum = (f: 'harvested' | 'reserved' | 'shipped' | 'available' | 'containers') => sos.reduce((t, s) => t + s[f], 0);
+          r = { ...p, sos, harvested: sum('harvested'), reserved: sum('reserved'), shipped: sum('shipped'),
+                available: sum('available'), containers: sum('containers'), soIds: new Set(sos.map(s => s.so_id)) };
+        }
+      }
+      if (r && (!onlyLeft || r.available > 0)) rows.push(r);
+    }
+    return rows;
   }, [parts, q, onlyLeft]);
 
+  // With a filter the totals are the filtered rows' (e.g. one order's stock); without, every part.
+  const totRows: StockPart[] = q.trim() ? shown : (parts || []);
   const tot = (f: keyof Pick<StockPart, 'harvested' | 'reserved' | 'shipped' | 'available'>) =>
-    (parts || []).reduce((s, p) => s + p[f], 0);
+    totRows.reduce((s, p) => s + p[f], 0);
 
   return (
     <>
       <div style={{ ...panel, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-        <Stat label="Parts" value={parts ? parts.length : '—'} />
+        <Stat label="Parts" value={parts ? totRows.length : '—'} />
         <Stat label="Harvested 已拆" value={parts ? fmt(tot('harvested')) : '—'} />
         <Stat label="Reserved 已扣" value={parts ? fmt(tot('reserved')) : '—'} tone="warn" />
         <Stat label="Shipped 已出货" value={parts ? fmt(tot('shipped')) : '—'} />
@@ -54,7 +73,7 @@ export default function InventoryTab() {
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', margin: '16px 0 10px' }}>
-        <Input value={q} onChange={setQ} placeholder="Filter by part or manufacturer…" icon={<SearchIcon />}
+        <Input value={q} onChange={setQ} placeholder="Filter by part, manufacturer or SO…" icon={<SearchIcon />}
           size="sm" style={{ flex: '1 1 200px', maxWidth: 300 }} />
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', cursor: 'pointer' }}>
           <input type="checkbox" checked={onlyLeft} onChange={e => setOnlyLeft(e.target.checked)} />
@@ -114,7 +133,7 @@ export default function InventoryTab() {
                       <tr style={{ borderBottom: '1px solid var(--hair)' }}>
                         <td />
                         <td colSpan={m ? 3 : 8} style={{ padding: '8px 14px 14px' }}>
-                          <ContainerTable rows={containers[p.key]} />
+                          <ContainerTable rows={containers[p.key]?.filter(c => !p.soIds || p.soIds.has(c.so_id))} />
                         </td>
                       </tr>
                     )}
