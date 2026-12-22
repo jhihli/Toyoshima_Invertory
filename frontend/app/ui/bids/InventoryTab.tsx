@@ -57,8 +57,8 @@ export default function InventoryTab() {
     return rows;
   }, [parts, q, onlyLeft]);
 
-  // With a filter the totals are the filtered rows' (e.g. one order's stock); without, every part.
-  const totRows: StockPart[] = q.trim() ? shown : (parts || []);
+  // With a filter or "only stock left" the totals are the shown rows' (e.g. one order's stock); without, every part.
+  const totRows: StockPart[] = q.trim() || onlyLeft ? shown : (parts || []);
   const tot = (f: keyof Pick<StockPart, 'harvested' | 'reserved' | 'shipped' | 'available'>) =>
     totRows.reduce((s, p) => s + p[f], 0);
 
@@ -133,7 +133,7 @@ export default function InventoryTab() {
                       <tr style={{ borderBottom: '1px solid var(--hair)' }}>
                         <td />
                         <td colSpan={m ? 3 : 8} style={{ padding: '8px 14px 14px' }}>
-                          <ContainerTable rows={containers[p.key]?.filter(c => !p.soIds || p.soIds.has(c.so_id))} />
+                          <ContainerTable rows={containers[p.key]?.filter(c => (!p.soIds || p.soIds.has(c.so_id)) && (!onlyLeft || c.available > 0))} />
                         </td>
                       </tr>
                     )}
