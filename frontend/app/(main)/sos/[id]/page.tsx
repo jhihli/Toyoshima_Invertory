@@ -19,6 +19,7 @@ import {
 } from '@/app/lib/chipSlots';
 import { WeightRuleField } from '../WeightRuleField';
 import { splitChecklistByBoard } from '@/app/lib/checklistSplit';
+import { inboundWeight, splitByWeight } from '@/app/lib/outboundSplit';
 import PalletBoardsTab from '@/app/ui/pallet/PalletBoardsTab';
 import PalletNgModal from '@/app/ui/pallet/PalletNgModal';
 import PalletBoardsNgSection, { usePalletBoardsNg } from '@/app/ui/pallet/PalletBoardsNgSection';
@@ -2061,7 +2062,9 @@ function EditSOModal({ open, so, vendors, onClose, onSave }: {
 // ─── Outbound (出庫) Modal ────────────────────────────────────────
 /** One-shot 出庫: the outbound date plus every pallet's Out Wt Gross, typed straight off the
  *  weighing sheet (rows in gateload order, Enter jumps to the next). Confirm stays disabled
- *  until all are filled; the server re-checks and derives Out Wt Net. */
+ *  until all are filled; the server re-checks and derives Out Wt Net.
+ *  Network switch pallets are mixed after processing and weighed once: with "weigh together"
+ *  one total is split over them by inbound weight (outboundSplit.ts). */
 function OutboundModal({ open, so, onClose, onDone }: {
   open: boolean; so: SODetail; onClose: () => void; onDone: () => Promise<void>;
 }) {
@@ -2069,22 +2072,47 @@ function OutboundModal({ open, so, onClose, onDone }: {
   const isMobile = useIsMobile();
   const [date, setDate] = useState('');
   const [gross, setGross] = useState<Record<number, string>>({});
+  const [merge, setMerge] = useState(false);
+  const [total, setTotal] = useState('');
   const [saving, setSaving] = useState(false);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const totalInput = useRef<HTMLInputElement | null>(null);
 
   const rows = [...so.pallets].sort((a, b) =>
     (a.gateload_number || '').localeCompare(b.gateload_number || '', undefined, { numeric: true })
     || a.pallet_seq - b.pallet_seq);
 
+  const switchRows = rows.filter(isSwitchPallet);
+  const canMerge = switchRows.length >= 2;
+
   useEffect(() => {
     if (!open) return;
     setDate(so.outbound_date || new Date().toISOString().slice(0, 10));
     setGross(Object.fromEntries(so.pallets.map(p => [p.id, p.out_weight_gross ? parseFloat(p.out_weight_gross).toFixed(2) : ''])));
+    setMerge(canMerge);
+    // Re-open: the switch pallets' saved weights add back up to the total that was split.
+    const saved = switchRows.map(p => parseFloat(p.out_weight_gross || ''));
+    const sum = saved.every(x => x > 0) ? saved.reduce((a, b) => a + b, 0) : 0;
+    setTotal(sum > 0 ? String(Math.round(sum * 100) / 100) : '');
   }, [open]);
 
   const valid = (v: string | undefined) => !!v && v.trim() !== '' && parseFloat(v) > 0;
-  const filled = rows.filter(p => valid(gross[p.id])).length;
+  const merged = merge && canMerge;
+  const shares: Record<number, string> = {};
+  if (merged && valid(total)) {
+    const parts = splitByWeight(parseFloat(total), switchRows.map(inboundWeight));
+    switchRows.forEach((p, i) => { shares[p.id] = parts[i].toFixed(2); });
+  }
+  const valueOf = (p: Pallet) => (merged && isSwitchPallet(p) ? shares[p.id] : gross[p.id]);
+  const filled = rows.filter(p => valid(valueOf(p))).length;
   const ready = !!date && rows.length > 0 && filled === rows.length;
+  const focusFrom = (i: number) => {       // next typed-in input after row i (merged switch rows have none)
+    for (let k = i + 1; k < rows.length; k++) {
+      const el = inputs.current[k];
+      if (el) { el.focus(); el.select(); return true; }
+    }
+    return false;
+  };
 
   const confirm = async () => {
     if (!ready) return;
@@ -2092,7 +2120,7 @@ function OutboundModal({ open, so, onClose, onDone }: {
     try {
       await api.sos.outbound(so.id, {
         outbound_date: date,
-        pallets: rows.map(p => ({ id: p.id, out_weight_gross: gross[p.id].trim() })),
+        pallets: rows.map(p => ({ id: p.id, out_weight_gross: (valueOf(p) || '').trim() })),
       });
       await onDone();
       toast('Marked as 出庫');
@@ -2114,6 +2142,29 @@ function OutboundModal({ open, so, onClose, onDone }: {
       <div style={{ maxWidth: 220, marginBottom: 14 }}>
         <Field label="Outbound Date"><Input value={date} onChange={setDate} type="date" /></Field>
       </div>
+      {canMerge && (
+        <div style={{ border: '1px solid var(--hair)', borderRadius: 3, padding: '10px 12px', marginBottom: 14, background: merged ? 'var(--surface-2)' : undefined }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', fontWeight: 500 }}>
+            <input type="checkbox" checked={merge} onChange={e => setMerge(e.target.checked)} />
+            交换机合并称重 / Weigh the {switchRows.length} network switch pallets together
+          </label>
+          {merged && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 8 }}>
+              <span style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>Total Out Wt Gross (lb)</span>
+              <input ref={totalInput} value={total} inputMode="decimal" autoFocus={!valid(total)}
+                onChange={e => setTotal(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (!focusFrom(-1)) confirm(); } }}
+                style={{
+                  width: 130, padding: '6px 8px', borderRadius: 3, outline: 'none',
+                  border: `1px solid ${total.trim() !== '' && !valid(total) ? 'var(--err)' : total.trim() === '' ? '#d9a15a' : 'var(--hair-strong)'}`,
+                  background: 'var(--surface)', color: 'var(--ink)', fontSize: 14,
+                  fontFamily: 'inherit', textAlign: 'right', fontVariantNumeric: 'tabular-nums',
+                }} />
+              <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>split by each pallet's inbound weight</span>
+            </div>
+          )}
+        </div>
+      )}
       <div style={{ border: '1px solid var(--hair)', borderRadius: 3, maxHeight: '55vh', overflowY: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead style={{ position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
@@ -2125,6 +2176,21 @@ function OutboundModal({ open, so, onClose, onDone }: {
           </thead>
           <tbody>
             {rows.map((p, i) => {
+              if (merged && isSwitchPallet(p)) {
+                inputs.current[i] = null;
+                const share = shares[p.id];
+                return (
+                  <tr key={p.id} style={{ borderTop: '1px solid var(--hair)', background: 'var(--surface-2)' }}>
+                    <td style={{ ...tdS, fontSize: 15, fontWeight: 600 }} className="num">{p.gateload_number || '—'}</td>
+                    <td style={{ ...tdS, fontSize: 12.5 }} className="mono">{p.licence_number || '—'}</td>
+                    <td style={{ ...tdS, textAlign: 'right', fontSize: 14 }} className="num"
+                      title={`Share of the switch total — in ${inboundWeight(p)} lb`}>
+                      {share ? parseFloat(share).toLocaleString(undefined, { maximumFractionDigits: 2 }) : <span style={{ color: 'var(--ink-4)' }}>—</span>}
+                      <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>in {inboundWeight(p).toLocaleString()} lb</div>
+                    </td>
+                  </tr>
+                );
+              }
               const v = gross[p.id] ?? '';
               const bad = v.trim() !== '' && !valid(v);
               return (
@@ -2138,8 +2204,7 @@ function OutboundModal({ open, so, onClose, onDone }: {
                       onKeyDown={e => {
                         if (e.key !== 'Enter') return;
                         e.preventDefault();
-                        const next = inputs.current[i + 1];
-                        if (next) { next.focus(); next.select(); } else confirm();
+                        if (!focusFrom(i)) confirm();
                       }}
                       style={{
                         width: '100%', padding: '6px 8px', borderRadius: 3, outline: 'none',
